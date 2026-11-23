@@ -962,5 +962,106 @@
         "script"
       ]
     }
+  },
+  {
+    "id": 980048,
+    "priority": 10,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||rapidadexchange.com/script/suurl5.php^",
+      "requestDomains": [
+        "rapidadexchange.com"
+      ],
+      "initiatorDomains": [
+        "fs05.lol",
+        "french-stream.net"
+      ],
+      "resourceTypes": [
+        "xmlhttprequest"
+      ],
+      "domainType": "thirdParty"
+    }
+  },
+  {
+    "id": 980049,
+    "priority": 10,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||ziaensqwaxzpu.online^",
+      "requestDomains": [
+        "ziaensqwaxzpu.online"
+      ],
+      "initiatorDomains": [
+        "fs05.lol",
+        "french-stream.net"
+      ],
+      "resourceTypes": [
+        "xmlhttprequest"
+      ],
+      "domainType": "thirdParty"
+    }
+  },
+  {
+    "id": 980050,
+    "priority": 10,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||pdzmkymbyhqsu.website^",
+      "requestDomains": [
+        "pdzmkymbyhqsu.website"
+      ],
+      "initiatorDomains": [
+        "fs05.lol",
+        "french-stream.net"
+      ],
+      "resourceTypes": [
+        "xmlhttprequest"
+      ],
+      "domainType": "thirdParty"
+    }
+  },
+  {
+    "id": 980051,
+    "priority": 2000000,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "|https://vidzy.org/9a468608.js|",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "vidzy.org"
+      ],
+      "resourceTypes": [
+        "script"
+      ],
+      "domainType": "firstParty"
+    }
+  },
+  {
+    "id": 980052,
+    "priority": 2000000,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "|https://llvpn.com/tag.min.js|",
+      "isUrlFilterCaseSensitive": true,
+      "initiatorDomains": [
+        "fs05.lol",
+        "french-stream.net",
+        "vidzy.org"
+      ],
+      "resourceTypes": [
+        "script"
+      ],
+      "domainType": "thirdParty"
+    }
   }
 ]

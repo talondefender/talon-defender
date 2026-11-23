@@ -1,3 +1,7 @@
+## Local candidate 0.1.24
+
+Verify that the default site fixes block the three ad configuration requests on both French Stream hosts and the two popup scripts on their respective hosts. In a fresh browser profile, check the first play action, in-player controls, playback and ordinary navigation with restricted site access. Verify that legitimate scripts, media and unrelated hosts remain available.
+
 ## Local candidate 0.1.23
 
 Validate the nine lists recorded in `CURRENT_STATE.md` against Chromium `2026.1116.1650` and the other 42 against `2026.1110.1816`. Exercise saved custom-filter recompilation, valid and invalid cosmetic selectors, picker suggestions and preview cleanup. Verify the eight default rulesets, user-selected lists, Allowed Sites, YouTube exclusions and Talon site fixes across an in-place update. Run both packaged targets on Chrome or Edge as appropriate and on minimum Chromium 122. A performance-qualified rollout also requires the ordinary-page CPU check documented below for 0.1.22.

@@ -54,13 +54,13 @@
   "enabled": true,
   "homeURL": "https://talondefender.com/",
   "filters": {
-   "total": 50,
-   "accepted": 50,
+   "total": 55,
+   "accepted": 55,
    "rejected": 0
   },
   "rules": {
-   "total": 47,
-   "plain": 47,
+   "total": 52,
+   "plain": 52,
    "regex": 0,
    "strictblock": 0,
    "rejected": 0

@@ -514,6 +514,54 @@ test('YouTube compatibility allow rules outrank dynamic blocking rules', async (
   }
 });
 
+test('French Stream configuration blocks and the Vidzy player script stay scoped', async () => {
+  const rules = await readJson('../rulesets/main/talon-site-fixes.json');
+  for (const [host, urlFilter] of [
+    ['rapidadexchange.com', '||rapidadexchange.com/script/suurl5.php^'],
+    ['ziaensqwaxzpu.online', '||ziaensqwaxzpu.online^'],
+    ['pdzmkymbyhqsu.website', '||pdzmkymbyhqsu.website^'],
+  ]) {
+    const rule = rules.find(entry => entry.condition.urlFilter === urlFilter);
+    assert.deepEqual(rule?.action, { type: 'block' });
+    assert.deepEqual(rule.condition, {
+      urlFilter,
+      requestDomains: [host],
+      initiatorDomains: ['fs05.lol', 'french-stream.net'],
+      resourceTypes: ['xmlhttprequest'],
+      domainType: 'thirdParty',
+    });
+  }
+
+  const playerRules = rules.filter(rule => rule.condition.domainType === 'firstParty' &&
+    rule.condition.initiatorDomains?.includes('vidzy.org'));
+  assert.equal(playerRules.length, 1);
+  const [script] = playerRules;
+  assert.deepEqual(script.action, { type: 'block' });
+  const { urlFilter, ...requestScope } = script.condition;
+  assert.ok(urlFilter.startsWith('|https://') && urlFilter.endsWith('|'));
+  const target = new URL(urlFilter.slice(1, -1));
+  assert.equal(target.host, 'vidzy.org');
+  assert.equal(target.pathname, '/9a468608.js');
+  assert.equal(target.search, '');
+  assert.deepEqual(requestScope, {
+    isUrlFilterCaseSensitive: true,
+    initiatorDomains: ['vidzy.org'],
+    resourceTypes: ['script'],
+    domainType: 'firstParty',
+  });
+  const tag = rules.find(rule => rule.condition.urlFilter?.endsWith('llvpn.com/tag.min.js|'));
+  assert.deepEqual(tag?.action, { type: 'block' });
+  const { urlFilter: tagFilter, ...tagScope } = tag.condition;
+  assert.ok(tagFilter.startsWith('|https://') && tagFilter.endsWith('|'));
+  assert.equal(new URL(tagFilter.slice(1, -1)).hostname, 'llvpn.com');
+  assert.deepEqual(tagScope, {
+    isUrlFilterCaseSensitive: true,
+    initiatorDomains: ['fs05.lol', 'french-stream.net', 'vidzy.org'],
+    resourceTypes: ['script'],
+    domainType: 'thirdParty',
+  });
+});
+
 test('Talon site fixes target French Stream popup abuse narrowly', async () => {
   const rules = await readJson('../rulesets/main/talon-site-fixes.json');
   assert.equal(Array.isArray(rules), true);

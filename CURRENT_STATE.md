@@ -1,3 +1,7 @@
+## Local candidate 0.1.24 (November 23, 2026)
+
+The packaged site-fix update blocks three third-party ad configuration requests on `fs05.lol` and `french-stream.net`. It also blocks an exact first-party popup script on `vidzy.org` when the Vidzy player requests it. A separate rule blocks a third-party popup script when requested by the player or either streaming site. These changes use the default `talon-site-fixes` ruleset.
+
 ## Local candidate 0.1.23 (November 18, 2026)
 
 Nine of the 51 approved upstream lists use the Chromium `2026.1116.1650` release at commit `2b8d1ba0868a22c7189c59e77dae4a798b2d44fd`. The updated lists are `adguard-spyware-url`, `ara-0`, `deu-0`, `easylist`, `ind-0`, `ita-0`, `pgl`, `spa-0` and `urlhaus-full`. Each uses its matching compiled assets. The remaining 42 lists and shared scriptlets use `2026.1110.1816`.
