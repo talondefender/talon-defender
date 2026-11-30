@@ -24,7 +24,7 @@ const EXPECTED_DEFAULT_IDS = [
   'talon-site-fixes',
   'easylist',
   'easyprivacy',
-  'pgl',
+  'talon-privacy',
   'ublock-badware',
   'urlhaus-full',
 ];
@@ -363,26 +363,31 @@ test('default ruleset migration preserves customized profiles and later user opt
   assert.equal(optedInAfterMigration.patchedEnabledRulesets.includes('annoyances-overlays'), true);
 });
 
-test('default ruleset migration adds pgl only to still-default old profiles', () => {
-  const previousDefaults = EXPECTED_DEFAULT_IDS.filter(id => id !== 'pgl');
-  const nextDefaults = EXPECTED_DEFAULT_IDS;
+test('retiring a default preserves opt-outs and optional lists, even without a saved defaults snapshot', () => {
+  const available = [...EXPECTED_DEFAULT_IDS, 'annoyances-overlays'];
+  const customized = available.filter(id => id !== 'easyprivacy' && id !== 'talon-privacy');
+  for (const stored of [[], [...EXPECTED_DEFAULT_IDS, 'pgl']]) {
+    const result = reconcileDefaultRulesetPatch({
+      currentEnabledRulesets: [...customized, 'pgl'],
+      storedDefaultRulesetIds: stored,
+      nextDefaultRulesetIds: EXPECTED_DEFAULT_IDS,
+    });
+    assert.deepEqual(result.patchedEnabledRulesets, customized);
+    assert.deepEqual(result.removedDefaultRulesets, ['pgl']);
+    assert.deepEqual(result.addedDefaultRulesets, []);
+  }
+});
 
-  const stillDefault = reconcileDefaultRulesetPatch({
-    currentEnabledRulesets: previousDefaults,
-    storedDefaultRulesetIds: previousDefaults,
-    nextDefaultRulesetIds: nextDefaults,
+test('unmodified 0.1.24 defaults adopt Talon tracking protection and remove the retired list', () => {
+  const previous = EXPECTED_DEFAULT_IDS.map(id => id === 'talon-privacy' ? 'pgl' : id);
+  const result = reconcileDefaultRulesetPatch({
+    currentEnabledRulesets: previous,
+    storedDefaultRulesetIds: previous,
+    nextDefaultRulesetIds: EXPECTED_DEFAULT_IDS,
   });
-  assert.equal(stillDefault.changed, true);
-  assert.equal(stillDefault.patchedEnabledRulesets.includes('pgl'), true);
-  assert.deepEqual(stillDefault.addedDefaultRulesets, ['pgl']);
-
-  const customized = reconcileDefaultRulesetPatch({
-    currentEnabledRulesets: previousDefaults.filter(id => id !== 'easyprivacy'),
-    storedDefaultRulesetIds: previousDefaults,
-    nextDefaultRulesetIds: nextDefaults,
-  });
-  assert.equal(customized.patchedEnabledRulesets.includes('pgl'), false);
-  assert.deepEqual(customized.addedDefaultRulesets, []);
+  assert.deepEqual(result.removedDefaultRulesets, ['pgl']);
+  assert.deepEqual(result.addedDefaultRulesets, ['talon-privacy']);
+  assert.deepEqual(new Set(result.patchedEnabledRulesets), new Set(EXPECTED_DEFAULT_IDS));
 });
 
 test('legacy ruleset selections reset once to the canonical install defaults', () => {

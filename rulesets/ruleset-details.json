@@ -118,21 +118,21 @@
   }
  },
  {
-  "id": "pgl",
-  "name": "Peter Lowe – Ads, trackers, and more",
+  "id": "talon-privacy",
+  "name": "Talon tracker synchronization protection",
   "group": "default",
   "enabled": true,
-  "homeURL": "https://pgl.yoyo.org/adservers/",
+  "homeURL": "https://talondefender.com/",
   "filters": {
-   "total": 3564,
-   "accepted": 3484,
-   "rejected": 80
+   "total": 28,
+   "accepted": 28,
+   "rejected": 0
   },
   "rules": {
-   "total": 1,
-   "plain": 1,
+   "total": 28,
+   "plain": 28,
    "regex": 0,
-   "strictblock": 1,
+   "strictblock": 0,
    "rejected": 0
   },
   "css": {

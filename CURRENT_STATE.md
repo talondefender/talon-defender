@@ -1,3 +1,12 @@
+## Local candidate 0.1.25 (November 30, 2026)
+
+The package excludes the Peter Lowe network list and its navigation warning list.
+The Stop tracking control includes a Talon-authored ruleset for specific
+third-party tracker synchronization requests. It applies to HTTPS GET requests
+for images and embedded frames. Upgrades remove retired ruleset IDs and apply
+the existing default-selection policy. The browser package has eight default
+rulesets, including five from upstream and three authored by Talon.
+
 ## Local candidate 0.1.24 (November 23, 2026)
 
 The packaged site-fix update blocks three third-party ad configuration requests on `fs05.lol` and `french-stream.net`. It also blocks an exact first-party popup script on `vidzy.org` when the Vidzy player requests it. A separate rule blocks a third-party popup script when requested by the player or either streaming site. These changes use the default `talon-site-fixes` ruleset.
@@ -155,7 +164,7 @@ Expired behavior now:
 - in practice, expired status suspends blocking until the user restores entitlement
 
 Bundled filtering surface now:
-- default rulesets enabled in the manifest are `ublock-filters`, `talon-youtube-allow`, `talon-site-fixes`, `easylist`, `easyprivacy`, `pgl`, `ublock-badware`, and `urlhaus-full`
+- default rulesets enabled in the manifest are `ublock-filters`, `talon-youtube-allow`, `talon-site-fixes`, `easylist`, `easyprivacy`, `talon-privacy`, `ublock-badware`, and `urlhaus-full`
 - `talon-site-fixes` carries a narrow French Stream playback fix for `french-stream.one`/known embedded providers: it blocks the observed third-party click-hijack loader and landing chains through `dp.humpingunfoggy.cfd`, `vascon.kalesrussiaschuln.cyou`, `thawier.beholdsresinsimprevu.cfd`, `hoinsealch.qpon`, `bancusnonpeak.cyou`, `domingbesnarecrex.qpon`, `devilyquondam.cyou`, `haivamtuzeton.site`, `fsurl.lol` hidden SSO frames, `bulbedcrus.shop`, `teindpumpage.cfd`, `scrougespongesgutsy.cyou`, `keylesshowk.shop`, `fartingpangane.shop`, `073m.com`, `v2006.com`, `2osb.com`, `webls.net`, `phiglerdail.net`, `wvdme.com`, the redirected AliExpress landing path, and the observed SHEIN, Gaming America, Newsuggest, Endfield, best.aliexpress.com, and Once Human landings when launched from the French Stream ad chain; adds French Stream-scoped third-party fallbacks for rotating `.cyou`, `.qpon`, `.shop`, and `.cfd` ad hosts; hides `#dontfoid`; blocks base-target, opener, direct target assignment on popup-capable navigation elements, and creative postMessage popup abuse during top-page and player gestures; shields trusted same-origin French Stream content-link clicks from site-level ad handlers while preserving normal link navigation; suppresses unsolicited provider `enter_fullscreen` bridge messages unless they follow a trusted fullscreen-control click; removes the hidden startup SSO iframe that caused post-load player flicker; and leaves the provider frame, media controls, seeking, and video fullscreen available. The page-world guard is now one entitlement-, ruleset-, and filtering-mode-aware dynamic `document_start` registration; its controller restores owned page hooks/styles when protection is disabled, and the redundant static/isolated/reinjection paths were removed. The Talon site-fix rules are also mirrored idempotently into a dedicated runtime DNR range so unpacked/dev Chrome profiles cannot keep using a stale compiled static ruleset cache after the JSON changes without a manifest version bump.
 - entering complete mode now auto-enables the full bundled annoyance family: `annoyances-ai`, `annoyances-cookies`, `annoyances-overlays`, `annoyances-social`, `annoyances-widgets`, `annoyances-others`, and `annoyances-notifications`
 - the public Settings page exposes `Pop-ups` for `annoyances-overlays` and `Extra protection` for the other six non-default annoyance packs, so those independently owned controls stay disjoint while complete mode can still enable the full family

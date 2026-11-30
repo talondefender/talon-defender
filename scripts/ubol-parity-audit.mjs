@@ -511,26 +511,9 @@ const getCommercialUse = entry => hasText(entry?.commercialUse)
   ? entry.commercialUse.trim().toLowerCase()
   : '';
 
-const hasLicenseProof = (licensePolicy, id, entry) => {
-  const allowlistedUnknown = isObject(licensePolicy?.allowlistedUnknown)
-    ? licensePolicy.allowlistedUnknown
-    : {};
-  return hasText(allowlistedUnknown[id]) || hasText(entry?.proof);
-};
-
-const isApprovedLicenseEntry = (licensePolicy, id, entry) => {
-  if (isObject(entry) === false) { return false; }
-  const commercialUse = getCommercialUse(entry);
-  if (commercialUse === 'allowed') { return true; }
-  if (commercialUse === 'unknown') {
-    return hasLicenseProof(licensePolicy, id, entry);
-  }
-  return false;
-};
-
 const getApprovedRuleIds = licensePolicy =>
   new Set(Object.entries(licensePolicy?.rulesets || {})
-    .filter(([id, entry]) => isApprovedLicenseEntry(licensePolicy, id, entry))
+    .filter(([, entry]) => getCommercialUse(entry) === 'allowed')
     .map(([id]) => id));
 
 const getExcludedUpstreamRuleIds = licensePolicy =>

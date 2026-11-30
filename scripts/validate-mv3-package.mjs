@@ -561,9 +561,12 @@ const checkRulesetLicensingPolicy = async (manifest) => {
   );
 
   const policyRulesets = policy?.rulesets instanceof Object ? policy.rulesets : {};
-  const allowlistedUnknown = policy?.allowlistedUnknown instanceof Object
-    ? policy.allowlistedUnknown
-    : {};
+  const excludedIds = new Set(Object.keys(policy?.excludedUpstreamRulesets || {}));
+  for (const file of await collectFiles(path.join(targetDir, 'rulesets'))) {
+    if (excludedIds.has(path.parse(file).name)) {
+      addViolation(getRelPath(file), 'Excluded ruleset asset is present in the package');
+    }
+  }
 
   const bundledRulesetIds = getManifestRulesetIds(manifest);
   for (const id of bundledRulesetIds) {
@@ -585,26 +588,10 @@ const checkRulesetLicensingPolicy = async (manifest) => {
       continue;
     }
 
-    if (commercialUse === 'unknown') {
-      const allowlistedProof = allowlistedUnknown[id];
-      const inlineProof = entry.proof;
-      const hasProof = (
-        (typeof allowlistedProof === 'string' && allowlistedProof.trim() !== '') ||
-        (typeof inlineProof === 'string' && inlineProof.trim() !== '')
-      );
-      if (hasProof === false) {
-        addViolation(
-          'rulesets/ruleset-license-policy.json',
-          `Bundled ruleset "${id}" has UNKNOWN license status and is not allowlisted with proof`
-        );
-      }
-      continue;
-    }
-
     if (commercialUse !== 'allowed') {
       addViolation(
         'rulesets/ruleset-license-policy.json',
-        `Bundled ruleset "${id}" has invalid commercialUse value "${String(entry.commercialUse)}"`
+        `Bundled ruleset "${id}" requires confirmed commercial redistribution rights, found "${String(entry.commercialUse)}"`
       );
     }
   }

@@ -132,7 +132,10 @@ export function reconcileDefaultRulesetPatch({
     const toAdd = isStillDefaultSelection
         ? next.filter(id => storedSet.has(id) === false)
         : [];
-    const toRemove = stored.filter(id => nextSet.has(id) === false);
+    const toRemove = uniqueRulesetIds([
+        ...stored.filter(id => nextSet.has(id) === false),
+        ...current.filter(id => id === 'pgl'),
+    ]);
 
     const patched = new Set(current);
     toAdd.forEach(id => patched.add(id));

@@ -75,7 +75,7 @@ const FILTER_TOGGLES = [
   {
     checkbox: document.getElementById("filterEasyPrivacy"),
     statusEl: document.getElementById("filterEasyPrivacyStatus"),
-    rulesets: ["easyprivacy"],
+    rulesets: ["easyprivacy", "talon-privacy"],
     labelKey: "optionsFilterEasyPrivacyLabel"
   },
   {

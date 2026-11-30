@@ -346,7 +346,7 @@ test('parity auditor does not treat invalid license policy entries as approved',
     licensePolicyRulesets: {
       easylist: { commercialUse: 'allowed' },
       'new-region': { commercialUse: 'non-commercial', proof: 'fixture-license-proof' },
-      'unknown-region': { commercialUse: 'unknown' },
+      'unknown-region': { commercialUse: 'unknown', proof: 'https://example.com/policy' },
     },
   });
   const upstreamDir = await makeFixture({

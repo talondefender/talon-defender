@@ -1,5 +1,13 @@
 ## Local candidate 0.1.24
 
+## Local candidate 0.1.25
+
+Verify that both store packages omit the Peter Lowe main and strict-block
+assets. Test an in-place upgrade with the previous defaults and with customized
+filters, and check that allowed sites, entitlement state and saved settings
+survive. Verify the Stop tracking control and the new rules on third-party
+image and frame requests, first-party requests, other paths and direct visits.
+
 Verify that the default site fixes block the three ad configuration requests on both French Stream hosts and the two popup scripts on their respective hosts. In a fresh browser profile, check the first play action, in-player controls, playback and ordinary navigation with restricted site access. Verify that legitimate scripts, media and unrelated hosts remain available.
 
 ## Local candidate 0.1.23

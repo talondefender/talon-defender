@@ -448,7 +448,7 @@ function getRuleCategory(rulesetId, type) {
     }
 
     // 3. Explicit Ad Lists
-    if (id.includes("ads") || id.includes("easylist") || id.includes("pgl")) {
+    if (id.includes("ads") || id.includes("easylist")) {
         // Even if it is an explicit AD list, certain types are almost always trackers
         if (rType === "xmlhttprequest" || rType === "ping" || rType === "beacon" || rType === "image") {
             return "tracker";

@@ -1003,7 +1003,6 @@ rulesets/main/lva-0.json
 rulesets/main/mkd-0.json
 rulesets/main/nld-0.json
 rulesets/main/nor-0.json
-rulesets/main/pgl.json
 rulesets/main/rou-1.json
 rulesets/main/rus-0.json
 rulesets/main/rus-1.json
@@ -1011,6 +1010,7 @@ rulesets/main/spa-0.json
 rulesets/main/spa-1.json
 rulesets/main/svn-0.json
 rulesets/main/swe-1.json
+rulesets/main/talon-privacy.json
 rulesets/main/talon-site-fixes.json
 rulesets/main/talon-youtube-allow.json
 rulesets/main/tha-0.json
@@ -1325,7 +1325,6 @@ rulesets/strictblock/lva-0.json
 rulesets/strictblock/mkd-0.json
 rulesets/strictblock/nld-0.json
 rulesets/strictblock/nor-0.json
-rulesets/strictblock/pgl.json
 rulesets/strictblock/rou-1.json
 rulesets/strictblock/rus-0.json
 rulesets/strictblock/rus-1.json

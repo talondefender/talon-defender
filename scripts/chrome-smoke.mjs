@@ -32,7 +32,7 @@ const DEFAULT_RULESET_IDS = [
   'talon-site-fixes',
   'easylist',
   'easyprivacy',
-  'pgl',
+  'talon-privacy',
   'ublock-badware',
   'urlhaus-full',
 ];

@@ -35,13 +35,6 @@
       "proof": "https://easylist.to/pages/licence.html",
       "attributionRequired": true
     },
-    "pgl": {
-      "license": "CC-BY-NC-SA-4.0",
-      "commercialUse": "unknown",
-      "sourceUrl": "https://pgl.yoyo.org/adservers/",
-      "proof": "https://pgl.yoyo.org/adservers/policy.php",
-      "attributionRequired": true
-    },
     "annoyances-cookies": {
       "license": "GPL-3.0-or-later OR CC-BY-SA-3.0",
       "commercialUse": "allowed",
@@ -372,9 +365,15 @@
       "proof": "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/LICENSE.md",
       "attributionRequired": true,
       "notes": "License permits commercial use, with redistribution, attribution, availability, and endorsement restrictions."
+    },
+    "talon-privacy": {
+      "license": "GPL-3.0-or-later",
+      "commercialUse": "allowed",
+      "sourceUrl": "Talon Defender",
+      "proof": "Talon-authored rules for observed third-party tracking requests.",
+      "attributionRequired": false
     }
   },
-  "allowlistedUnknown": {},
   "excludedUpstreamRulesets": {
     "bgr-0": {
       "reason": "license-undetermined",
@@ -405,6 +404,14 @@
       "sourceUrl": "https://hole.cert.pl/domains/v2/domains_ublock.txt",
       "proof": "The published warning-list data and project pages do not state redistribution or commercial-use terms for the domain dataset. The BSD-3-Clause license on CERT Polska's warning-list-tools repository covers the tools, not this data feed.",
       "reviewedAt": "2026-08-20"
+    },
+    "pgl": {
+      "reason": "non-commercial-license",
+      "license": "McRae General Public License 4.r53",
+      "commercialUse": "non-commercial",
+      "sourceUrl": "https://pgl.yoyo.org/adservers/",
+      "proof": "https://pgl.yoyo.org/license/",
+      "reviewedAt": "2026-11-30"
     }
   }
 }

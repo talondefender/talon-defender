@@ -38,7 +38,7 @@ Talon Defender is distributed under `GPL-3.0-or-later` and includes third-party 
 ## Bundled Filter Lists In Distributed Extension Packages
 
 Compiled rulesets bundled in release packages are the manifest-backed set in `manifest.json`:
-- the six default public rulesets
+- the five default upstream rulesets and three Talon-authored default rulesets
 - additional non-default privacy, mobile, LAN, and annoyance rulesets
 - the public-safe regional language rulesets declared for locale auto-enable
 - documented upstream exclusions in `rulesets/ruleset-license-policy.json` are not bundled
@@ -48,6 +48,9 @@ warning-list dataset. Talon does not bundle it because explicit redistribution
 and commercial-use terms for the data feed were not found; the BSD-3-Clause
 license on the related tooling repository does not establish a license for the
 dataset itself.
+
+The Peter Lowe list is excluded from this package. Its publisher lists the
+McRae General Public License at https://pgl.yoyo.org/license/.
 
 The authoritative upstream source and license map for every bundled ruleset is:
 - `rulesets/ruleset-license-policy.json`
