@@ -1033,6 +1033,7 @@ rulesets/regex/fin-0.json
 rulesets/regex/fra-0.json
 rulesets/regex/hrv-0.json
 rulesets/regex/hun-0.json
+rulesets/regex/idn-0.json
 rulesets/regex/irn-0.json
 rulesets/regex/isr-0.json
 rulesets/regex/ita-0.json
@@ -1104,7 +1105,6 @@ rulesets/scripting/generic/ukr-0.js
 rulesets/scripting/generic/vie-1.js
 rulesets/scripting/popup/adguard-mobile.js
 rulesets/scripting/popup/annoyances-others.js
-rulesets/scripting/popup/annoyances-overlays.js
 rulesets/scripting/popup/ara-0.js
 rulesets/scripting/popup/chn-0.js
 rulesets/scripting/popup/deu-0.js
@@ -1412,6 +1412,7 @@ web_accessible_resources/doubleclick_instream_ad_status.js
 web_accessible_resources/empty
 web_accessible_resources/fingerprint2.js
 web_accessible_resources/fingerprint3.js
+web_accessible_resources/freestar_pubfig.js
 web_accessible_resources/google-analytics_analytics.js
 web_accessible_resources/google-analytics_cx_api.js
 web_accessible_resources/google-analytics_ga.js

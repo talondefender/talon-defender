@@ -35,12 +35,29 @@ export const contentScriptRegistrationsEqual = (before, after) => {
 const PACKAGED_STATIC_SCRIPTLET_PATH_RE =
     /^\/?rulesets\/scripting\/scriptlet\/(?:main|isolated)\/[^/]+\.js$/;
 
+const isSharedScriptletRegistration = entry => {
+    if ( entry?.world !== 'MAIN' && entry?.world !== 'ISOLATED' ) { return false; }
+    const world = entry.world.toLowerCase();
+    if ( entry.id !== `scriptlets.${world}` ) { return false; }
+    const files = normalizedPaths(entry.js);
+    const prefix = `/rulesets/scripting/scriptlet/${world}/`;
+    return files.length >= 3 &&
+        files[0] === `${prefix}scriptlet-begin.js` &&
+        files.at(-1) === `${prefix}scriptlet-end.js` &&
+        files.slice(1, -1).every(file =>
+            typeof file === 'string' && file.startsWith(prefix) &&
+            /^(?!scriptlet-(?:begin|end)\.js$)[a-z0-9-]+\.js$/.test(file.slice(prefix.length))
+        );
+};
+
 export const isPackagedStaticScriptletRegistration = entry =>
-    entry instanceof Object &&
-    Array.isArray(entry.js) &&
-    entry.js.length === 1 &&
-    typeof entry.js[0] === 'string' &&
-    PACKAGED_STATIC_SCRIPTLET_PATH_RE.test(entry.js[0]);
+    isSharedScriptletRegistration(entry) || (
+        entry instanceof Object &&
+        Array.isArray(entry.js) &&
+        entry.js.length === 1 &&
+        typeof entry.js[0] === 'string' &&
+        PACKAGED_STATIC_SCRIPTLET_PATH_RE.test(entry.js[0])
+    );
 
 const REMOTE_SCRIPTLET_ID_PREFIX = 'remote-scriptlet.';
 export const RELOAD_SENSITIVE_REGISTRATION_STATE_SCHEMA = 1;
@@ -262,6 +279,12 @@ export const legacyReloadSensitiveMigrationHint = (
     ) {
         entries = normalized.registrations.filter(entry =>
             entry.directive.id === 'talon-site-fixes-main'
+        );
+    }
+    // Earlier versions could acknowledge an update without recording either shared group.
+    if ( /^0\.1\.(?:[0-9]|1[0-9]|2[0-4])$/.test(previousVersion) ) {
+        entries = normalized.registrations.filter(entry =>
+            entries.includes(entry) || isSharedScriptletRegistration(entry.directive)
         );
     }
     return entries.length === 0

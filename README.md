@@ -22,6 +22,7 @@ It does not own:
 
 Current product summary:
 - Local candidate 0.1.24 adds five network rules to the default site fixes for French Stream and the Vidzy player.
+- Local 0.1.25 uses the 50 bundled upstream filter lists and shared scriptlets from uBO Lite Chromium `2026.1127.1828`, plus three Talon default lists. It excludes the Peter Lowe list.
 - Version 0.1.23 updates nine filter lists, custom-filter selector validation and element picker selection from uBO Lite Chromium `2026.1116.1650`. The other 42 approved lists and the shared scriptlet framework retain the reviewed November 10 baseline. It carries forward the bounded DOM scanning from 0.1.22 and Talon's YouTube, French Stream and sports protections.
 - native heuristics reads packaged configuration through the extension background rather than fetching a dynamic resource URL from the visited page
 - active YouTube protection hides mealbar promotional offers while preserving ordinary dialogs and player controls

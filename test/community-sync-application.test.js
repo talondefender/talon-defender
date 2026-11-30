@@ -868,27 +868,28 @@ test('dynamic regex installation drops unsupported topDomains rules on older Chr
   dnrState.enabledRulesets.push('ublock-filters');
   rulesetConfig.strictBlockMode = false;
 
-  const topDomainRuleCount = compiledUblockRegexRules.filter(
-    rule => rule.condition?.topDomains !== undefined
+  const unsupportedRuleCount = compiledUblockRegexRules.filter(
+    ({ condition }) => condition.topDomains || condition.responseHeaders || condition.excludedResponseHeaders
   ).length;
-  assert.ok(topDomainRuleCount > 0, 'fixture must contain compiled topDomains rules');
+  assert.ok(unsupportedRuleCount > 0, 'fixture must contain compiled topDomains rules');
 
   const result = await updateDynamicRules();
 
   assert.equal(result?.error, undefined);
   assert.equal(
     dnrState.dynamicRules.length,
-    compiledUblockRegexRules.length - topDomainRuleCount
+    compiledUblockRegexRules.length - unsupportedRuleCount
   );
   assert.ok(dnrState.dynamicRules.every(rule => (
     rule.condition?.topDomains === undefined &&
-    rule.condition?.excludedTopDomains === undefined
+    rule.condition?.excludedTopDomains === undefined &&
+    rule.condition?.responseHeaders === undefined && rule.condition?.excludedResponseHeaders === undefined
   )));
 });
 
 test('dynamic regex installation retains topDomains rules when Chrome advertises support', { concurrency: false }, async () => {
   resetEnvironment();
-  dnr.RuleConditionKeys = { TOP_DOMAINS: 'topDomains' };
+  dnr.RuleConditionKeys = { TOP_DOMAINS: 'topDomains', RESPONSE_HEADERS: 'responseHeaders' };
   dnrState.enabledRulesets.push('ublock-filters');
   rulesetConfig.strictBlockMode = false;
 
@@ -902,6 +903,17 @@ test('dynamic regex installation retains topDomains rules when Chrome advertises
       rule => rule.condition?.topDomains !== undefined
     ).length
   );
+});
+
+test('Chromium 128 enforces response headers before RuleConditionKeys becomes available', {concurrency: false}, async t => {
+  resetEnvironment();
+  t.mock.getter(Object.getPrototypeOf(navigator), 'userAgent', () => 'Mozilla/5.0 Chrome/128.0.0.0');
+  dnrState.enabledRulesets.push('ublock-filters');
+  rulesetConfig.strictBlockMode = false;
+  await updateDynamicRules();
+  const headerRules = rules => rules.filter(({ condition }) => condition.responseHeaders && !condition.topDomains);
+  assert.ok(headerRules(compiledUblockRegexRules).length > 0);
+  assert.equal(headerRules(dnrState.dynamicRules).length, headerRules(compiledUblockRegexRules).length);
 });
 
 test('Talon site-fix runtime mirror loads compiled rules once and is idempotent', { concurrency: false }, async () => {

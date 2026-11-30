@@ -429,7 +429,8 @@ test('reviewed popup parity assets and metadata stay aligned', async () => {
     details.find(entry => entry.id === 'jpn-1').popups,
     compiledPopupCount(japanesePopup)
   );
-  assert.equal(await pathExists('rulesets/scripting/popup/annoyances-overlays.js'), true);
+  assert.equal(await pathExists('rulesets/scripting/popup/annoyances-overlays.js'), false);
+  assert.equal(details.find(entry => entry.id === 'annoyances-overlays').popups ?? 0, 0);
   // The reviewed November Korean provider no longer emits popup rules.
   assert.equal(await pathExists('rulesets/scripting/popup/kor-1.js'), false);
   assert.equal(details.find(entry => entry.id === 'kor-1').popups ?? 0, 0);

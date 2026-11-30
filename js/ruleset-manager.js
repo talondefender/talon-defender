@@ -127,12 +127,20 @@ const logDynamicRegexUsage = regexCount => {
 // https://github.com/uBlockOrigin/uBOL-home/issues/715
 const toSafeDynamicRules = rules => {
     if ( Array.isArray(rules) === false ) { return []; }
-    if ( dnr.RuleConditionKeys?.TOP_DOMAINS ) { return rules; }
+    const keys = dnr.RuleConditionKeys;
+    // Before Chromium exposed RuleConditionKeys in 145, header conditions
+    // were enforced starting in 128. Older engines can silently ignore them.
+    const supportsHeaders = keys?.RESPONSE_HEADERS !== undefined ||
+        Number(/\bChrom(?:e|ium)\/(\d+)/.exec(navigator.userAgent)?.[1]) >= 128;
+    if ( supportsHeaders && keys?.TOP_DOMAINS ) { return rules; }
     const safeRules = [];
     for ( const rule of rules ) {
         const { condition } = rule;
-        if ( condition?.topDomains !== undefined ) { continue; }
-        if ( condition?.excludedTopDomains === undefined ) {
+        if ( supportsHeaders === false && (
+            condition?.responseHeaders !== undefined || condition?.excludedResponseHeaders !== undefined
+        ) ) { continue; }
+        if ( !keys?.TOP_DOMAINS && condition?.topDomains !== undefined ) { continue; }
+        if ( keys?.TOP_DOMAINS || condition?.excludedTopDomains === undefined ) {
             safeRules.push(rule);
             continue;
         }

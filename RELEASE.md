@@ -1,12 +1,14 @@
-## Local candidate 0.1.24
-
 ## Local candidate 0.1.25
+
+Compare the 50 bundled upstream lists, their indexes and shared scriptlets with Chromium `2026.1127.1828`. Exercise the optional Freestar redirect, normal and matching response headers on current and minimum Chromium, and scoped refresh notices for open tabs. Verify that the update preserves unsaved work and that YouTube remains excluded from the shared scriptlets.
 
 Verify that both store packages omit the Peter Lowe main and strict-block
 assets. Test an in-place upgrade with the previous defaults and with customized
 filters, and check that allowed sites, entitlement state and saved settings
 survive. Verify the Stop tracking control and the new rules on third-party
 image and frame requests, first-party requests, other paths and direct visits.
+
+## Local candidate 0.1.24
 
 Verify that the default site fixes block the three ad configuration requests on both French Stream hosts and the two popup scripts on their respective hosts. In a fresh browser profile, check the first play action, in-player controls, playback and ordinary navigation with restricted site access. Verify that legitimate scripts, media and unrelated hosts remain available.
 

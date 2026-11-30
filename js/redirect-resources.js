@@ -76,8 +76,6 @@ export default new Map([
     } ],
     [ 'freestar_pubfig.js', {
         data: 'text',
-        // Descriptor only in this pinned upstream build; no packaged target.
-        packaged: false,
     } ],
     [ 'google-analytics_analytics.js', {
         alias: [
@@ -156,6 +154,7 @@ export default new Map([
     } ],
     [ 'noop.html', {
         alias: 'noopframe',
+        data: 'text',
     } ],
     [ 'noop.js', {
         alias: [ 'noopjs', 'abp-resource:blank-js' ],

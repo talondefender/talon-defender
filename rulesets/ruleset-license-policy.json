@@ -88,7 +88,8 @@
       "license": "MIT",
       "commercialUse": "allowed",
       "sourceUrl": "https://gitlab.com/malware-filter/urlhaus-filter",
-      "proof": "https://gitlab.com/malware-filter/urlhaus-filter/-/raw/main/LICENSE",
+      "proof": "https://gitlab.com/malware-filter/urlhaus-filter/-/blob/main/README.md#license",
+      "notes": "Talon bundles the compiled upstream filter. Its publisher lists CC0 and MIT and identifies the URLhaus input as CC0. The data provider separately sets terms for access to its platform at https://abuse.ch/terms-of-use/.",
       "attributionRequired": true
     },
     "deu-0": {

@@ -389,6 +389,7 @@
         "web_accessible_resources/amazon_apstag.js",
         "web_accessible_resources/google-ima.js",
         "web_accessible_resources/fingerprint2.js",
+        "web_accessible_resources/freestar_pubfig.js",
         "web_accessible_resources/sensors-analytics.js",
         "web_accessible_resources/adthrive_abd.js",
         "web_accessible_resources/noop.txt",

@@ -21,6 +21,7 @@ import {
 import {
   mergeRemoteScriptletReloadHints,
   normalizeRemoteScriptletReloadHint,
+  urlMatchesRemoteScriptletReloadHint,
   shouldReloadForFrameUrls,
 } from '../js/remote-scriptlet-hotfix.js';
 import {
@@ -712,6 +713,29 @@ test('Talon site-fixes MAIN registration participates in the static scriptlet re
     shouldReloadForFrameUrls([['https', '://', 'french-stream.one', '/watch'].join('')], hint),
     true
   );
+});
+
+test('an update from the old ledger marks only the registered shared scriptlet scopes', () => {
+  for (const world of ['MAIN', 'ISOLATED']) {
+    const prefix = `/rulesets/scripting/scriptlet/${world.toLowerCase()}/`;
+    const directive = {
+      id: `scriptlets.${world.toLowerCase()}`, world,
+      matches: ['<all_urls>'], excludeMatches: ['*://*.example.com/*'],
+      js: ['scriptlet-begin.js', 'easyprivacy.js', 'scriptlet-end.js'].map(name => prefix + name),
+    };
+    const files = new Map(directive.js.map(file => [file, 'a'.repeat(64)]));
+    const old = createReloadSensitiveRegistrationState([], files);
+    const next = createReloadSensitiveRegistrationState([directive], files);
+    const hint = diffReloadSensitiveRegistrationStates(old, next);
+    assert.deepEqual(hint.after.map(row => row.id), [directive.id]);
+    assert.deepEqual(legacyReloadSensitiveMigrationHint('0.1.24', next), hint);
+    assert.equal(urlMatchesRemoteScriptletReloadHint('https://example.org/', hint), true);
+    assert.equal(urlMatchesRemoteScriptletReloadHint('https://www.example.com/', hint), false);
+    assert.equal(diffReloadSensitiveRegistrationStates(next, next), null);
+    assert.equal(isPackagedStaticScriptletRegistration({ ...directive, js: [...directive.js].reverse() }), false);
+    assert.equal(isPackagedStaticScriptletRegistration({ ...directive, id: 'other-group' }), false);
+    assert.equal(isPackagedStaticScriptletRegistration({ ...directive, world: 'OTHER' }), false);
+  }
 });
 
 test('reload-sensitive artifact state ignores version-only updates and scopes byte changes', () => {
