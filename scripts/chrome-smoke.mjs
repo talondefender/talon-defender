@@ -75,7 +75,8 @@ async function testBannerPreview(context, control, state) {
     '<div class="slot"><iframe id="ordinary" srcdoc="Article embed"></iframe></div>' +
     '<div class="ad-wrapper" style="min-height:110px;padding:8px"><div class="slot" id="div-gpt-ad-demo"></div></div>' +
     '<div class="slot" id="div-gpt-ad-lazy"></div>' +
-    '<button id="later">Load banner</button>';
+    '<button id="later">Load banner</button>' +
+    '<script>document.addEventListener("click", e => { if (e.target.closest(".slot")) e.stopPropagation(); }, true);</script>';
   await page.route('https://*.test/**', route => route.fulfill({ contentType: 'text/html', body: markup }));
   const addBanner = () => page.locator('#div-gpt-ad-demo').evaluate((el, html) => { el.innerHTML = html; }, frame);
   const open = async hostname => {

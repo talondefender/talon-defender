@@ -17,6 +17,7 @@
     const excluded = 'dialog,nav,form,video,[role="dialog"],[inert],[contenteditable="true"]';
     const preview = 'data-talon-banner-preview';
     const entries = new Map();
+    const controls = new WeakMap();
     const sheet = new CSSStyleSheet();
     const hiddenAttr = 'data-talon-banner-collapsed';
     const layout = new CSSStyleSheet();
@@ -189,6 +190,7 @@
         offer = host;
     }
     function removeControl(entry) {
+        if (entry.host) controls.delete(entry.host);
         entry.host?.remove();
         entry.host = undefined;
         entry.undoPosition?.();
@@ -197,6 +199,20 @@
     function belongs(slot) {
         if (identify(slot) === slot) return true;
         return [...slot.children].some(child => child.matches(frames) && identify(child) === slot);
+    }
+    // Some sponsored widgets consume clicks in the capture phase. Act only
+    // when the event targets a live, extension-created closed shadow host.
+    function activateControl(event) {
+        const entry = controls.get(event.target);
+        if (!entry || !event.isTrusted) return;
+        const keyboard = event.type !== 'click';
+        if (keyboard && event.key !== 'Enter' && event.key !== ' ') return;
+        if (!keyboard && event.button !== 0) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!keyboard || (!event.repeat && (event.key === 'Enter' ? event.type === 'keydown' : event.type === 'keyup'))) {
+            void hide(entry);
+        }
     }
     async function hide(entry) {
         if (entry.pending || entry.hidden) return;
@@ -234,14 +250,10 @@
             for (const type of ['pointerdown','mousedown','pointerup','mouseup','touchstart','touchend']) {
                 button.addEventListener(type, event => event.stopPropagation(), { passive: true });
             }
-            button.addEventListener('click', event => {
-                event.preventDefault();
-                event.stopPropagation();
-                if (event.isTrusted) void hide(entry);
-            });
             if (getComputedStyle(slot).position === 'static') entry.undoPosition = setStyle(slot, 'position', 'relative');
             entry.host = host;
             entry.button = button;
+            controls.set(host, entry);
             slot.append(host);
         }
         entry.host.toggleAttribute('data-compact', r.width < 160 || r.height < 36);
@@ -324,6 +336,7 @@
         hiddenIds.clear();
         document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== layout);
         window.removeEventListener('resize', updateWidgets);
+        for (const type of ['click','keydown','keyup']) window.removeEventListener(type, activateControl, true);
         closeOffer();
     }
     async function refresh() {
@@ -335,6 +348,7 @@
         if (!enabled) { clearPreview(); return; }
         if (before) return;
         window.addEventListener('resize', updateWidgets);
+        for (const type of ['click','keydown','keyup']) window.addEventListener(type, activateControl, true);
         discover(document.documentElement);
         changes.observe(document.documentElement, { subtree: true, childList: true, attributes: true,
             attributeFilter: ['class','id','src','data-ad-label-text','data-ad-slot','data-ad-status','data-google-query-id'] });
