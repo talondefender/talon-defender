@@ -751,11 +751,14 @@ export async function getEntitlementStatus({ now = Date.now() } = {}) {
 
 /******************************************************************************/
 
-export async function setLicenseKey(licenseKey) {
+export async function setLicenseKey(licenseKey, { onlyIfUnlicensed = false } = {}) {
     const key = normalizeKey(licenseKey);
     const now = Date.now();
     let activationTokenClearAtMs = 0;
     const result = await mutateEntitlement(stored => {
+        if ( onlyIfUnlicensed && (stored.licenseKey || stored.activationToken) ) {
+            return; // Preserve an existing local key or synced entitlement.
+        }
         const keyChanged = normalizeKey(stored.licenseKey) !== key;
         const licenseRevision = (toNum(stored.licenseRevision) || 0) + 1;
         const patch = {

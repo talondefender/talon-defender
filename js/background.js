@@ -12442,6 +12442,40 @@ runtime.onMessage.addListener((request, sender, callback) => {
     return true;
 });
 
+// External checkout messages never enter the internal popup command dispatcher.
+runtime.onMessageExternal.addListener((request, sender, respond) => {
+    if ( sender.id || sender.frameId !== 0 ||
+        sender.origin !== 'https://talondefender.com' ||
+        !/^https:\/\/talondefender\.com\/(?:[a-z]{2}\/)?thank-you\/(?:[?#]|$)/.test(sender.url || '') ||
+        !Number.isInteger(sender.tab?.id) ) { return false; }
+    if ( request?.what === 'talonCheckoutReadyV1' ) {
+        respond({ ready: true });
+        return false;
+    }
+    if ( request?.what !== 'talonCheckoutActivateV1' ||
+        typeof request.licenseKey !== 'string' ||
+        !/^TD-[0-9A-HJKMNP-TV-Z]{4}(?:-[0-9A-HJKMNP-TV-Z]{4}){3}$/.test(request.licenseKey) ) {
+        return false;
+    }
+    const key = request.licenseKey;
+    enqueueEntitlementAction(async () => {
+        await initEntitlement();
+        const selected = await storeLicenseKey(key, { onlyIfUnlicensed: true });
+        if ( selected.licenseKey !== key ) { return { activated: false }; }
+        const previousStatus = entitlementStatus;
+        const paywallWasActive = paywallActive;
+        const result = await verifyLicense({ force: true });
+        const status = await refreshEntitlement();
+        await applyEntitlementStatusEffects(status, {
+            previousStatus, paywallWasActive, refreshOpenTabsOnEntitled: false,
+        });
+        const stored = await readEntitlement();
+        return { activated: result.ok === true && result.active === true &&
+            stored.licenseKey === key && status.status === 'paid' };
+    }).then(respond, () => respond({ activated: false }));
+    return true;
+});
+
     if ( supportsUserScripts && runtime.onUserScriptMessage ) {
     runtime.onUserScriptMessage.addListener((request, sender, callback) => {
         const safeCallback = (response) => {

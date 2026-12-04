@@ -72,3 +72,7 @@ GitHub rule:
 - do not create a separate GitHub-only source folder
 - use `GITHUB_PUBLISHING.md` for the public push and tag workflow
 - public tests are limited to the explicit release-gate `.test.js` files only
+
+## Activation after purchase
+
+The checkout confirmation page on the official Talon Defender site can activate a paid license in the browser where it is installed. Only a top-level HTTPS confirmation page may use the dedicated readiness and activation messages. Activation uses the existing device verification and limits, preserves an existing different key or synced entitlement, and returns only the result. The popup still supports manual key entry. Chrome and Edge package smoke tests exercise the handoff with an isolated verifier.

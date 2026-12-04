@@ -65,6 +65,79 @@ const runPackage = () => {
   }
 };
 
+async function testCompilerPolicy(context, extensionId) {
+  const page = await context.newPage();
+  try {
+    await page.goto('chrome-extension://' + extensionId + '/js/offscreen/compile-filters.html');
+    const result = await page.evaluate(async () => {
+      const { compileFilters, toMv3Data } = await import('./compile-filters.js');
+      const filters = 'example.com##+js(set-constant, talonParityProbe, true)\nexample.com##.sponsored';
+      const compiled = await toMv3Data('sandbox', compileFilters('sandbox', filters, {
+        localSource: true, nativeCssHas: true, trustedSource: true,
+      }));
+      const violation = new Promise(resolve => {
+        document.addEventListener('securitypolicyviolation', event => {
+          if (event.effectiveDirective === 'connect-src') resolve(event.blockedURI);
+        });
+        setTimeout(() => resolve(''), 3000);
+      });
+      await fetch('https://example.invalid/compiler-policy-check').catch(() => {});
+      return { scripts: [...compiled.isolated ?? [], ...compiled.main ?? []].map(s => s.id),
+        blocked: await violation };
+    });
+    assert(result.scripts.some(id => id.endsWith('-scriptlets')), 'packaged scriptlet failed to compile');
+    assert(result.scripts.some(id => id.includes('cosmetic') || id.includes('css')), 'packaged cosmetic filter failed to compile');
+    assert(result.blocked.startsWith('https://example.invalid'), 'compiler did not enforce connect-src');
+  } finally {
+    await page.close();
+  }
+}
+
+async function testCheckoutActivation(context, extensionId) {
+  const checkout = await context.newPage();
+  const key = 'TD-1234-5678-9ABC-DEFG';
+  async function send(body) {
+    return checkout.evaluate(async ({ id, body }) => {
+      try { return await chrome.runtime.sendMessage(id, body); } catch { return null; }
+    }, { id: extensionId, body });
+  }
+  const worker = context.serviceWorkers().find(w => w.url().startsWith('chrome-extension://' + extensionId + '/'));
+  assert(worker, 'extension worker missing before checkout test');
+  // All browser network access is isolated by the smoke profile. Stub only
+  // the remote verifier; exercise the real worker, storage and message sender.
+  await worker.evaluate(() => {
+    const original = globalThis.fetch;
+    globalThis.fetch = (url, init) => {
+      if (String(url).endsWith('/v1/license/verify')) {
+        if (self.checkoutVerifierUnavailable) {
+          return Promise.resolve(new Response(null, { status: 503 }));
+        }
+        return Promise.resolve(Response.json({ active: true, plan: 'annual',
+          entitledUntil: new Date(Date.now() + 86400000).toISOString() }));
+      }
+      return original(url, init);
+    };
+  });
+  await checkout.route('https://talondefender.com/**', route => route.fulfill({
+    contentType: 'text/html', body: '<!doctype html><title>Checkout test</title>',
+  }));
+  await checkout.goto('https://talondefender.com/en/pricing/');
+  assert(!(await send({ what: 'talonCheckoutReadyV1' }))?.ready, 'unexpected external sender accepted');
+  await checkout.goto('https://talondefender.com/ja/thank-you/');
+  assert((await send({ what: 'talonCheckoutReadyV1' }))?.ready, 'checkout probe failed');
+  assert(!(await send({ what: 'getEntitlementStatus' }))?.status, 'external internal command accepted');
+  assert((await send({ what: 'talonCheckoutActivateV1', licenseKey: key }))?.activated,
+    'checkout did not receive verified activation');
+  assert((await send({ what: 'talonCheckoutActivateV1', licenseKey: key }))?.activated,
+    'reopening the checkout failed to verify the same key');
+  await worker.evaluate(() => { self.checkoutVerifierUnavailable = true; });
+  assert((await send({ what: 'talonCheckoutActivateV1', licenseKey: key }))?.activated === false,
+    'cached paid status was reported after a failed verification');
+  assert((await send({ what: 'talonCheckoutActivateV1', licenseKey: 'TD-9876-5432-1ABC-DEFG' }))?.activated === false,
+    'checkout replaced an existing key');
+  await checkout.close();
+}
+
 const findChromeExecutable = async () => {
   if (browserTarget === 'edge') {
     const edgeCandidates = [process.env.TALON_EDGE_PATH, process.env.EDGE_PATH,
@@ -1200,6 +1273,8 @@ const run = async () => {
     );
 
     await runYouTubePolicySmoke(context, page);
+    await testCompilerPolicy(context, extensionIdFromKey);
+    await testCheckoutActivation(context, extensionIdFromKey);
     if (reportPath) {
       await fs.writeFile(reportPath, JSON.stringify({
         browser: browserTarget, version: browserVersion, expectedMajor,
