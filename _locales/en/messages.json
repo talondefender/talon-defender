@@ -1,12 +1,12 @@
 {
-  "bannerPreviewMessage": {
-    "message": "We’ll hide this ad. Want to block more?"
+  "bannerPreviewPaid": {
+    "message": "Paid plan"
   },
-  "bannerPreviewPlans": {
-    "message": "View plans"
+  "bannerPreviewAutomatic": {
+    "message": "Hide ads automatically"
   },
   "bannerPreviewHide": {
-    "message": "Hide ad now"
+    "message": "Hide this ad"
   },
   "filterPacksSummaryUnavailable": {
     "message": "Filter pack status unavailable."

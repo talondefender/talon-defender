@@ -1,12 +1,12 @@
 {
-  "bannerPreviewMessage": {
-    "message": "We verbergen deze advertentie. Wil je er meer blokkeren?"
+  "bannerPreviewPaid": {
+    "message": "Betaald abonnement"
   },
-  "bannerPreviewPlans": {
-    "message": "Bekijk abonnementen"
+  "bannerPreviewAutomatic": {
+    "message": "Advertenties automatisch verbergen"
   },
   "bannerPreviewHide": {
-    "message": "Advertentie nu verbergen"
+    "message": "Deze advertentie verbergen"
   },
   "filterPacksSummaryUnavailable": {
     "message": "Status van filterpakketten niet beschikbaar."

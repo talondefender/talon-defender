@@ -11,7 +11,6 @@
     ].join(',');
     const policy = () => chrome.runtime.sendMessage({ what: 'getBannerPreviewPolicy' });
     const text = key => chrome.i18n.getMessage(key);
-    const duration = 4000;
     let revision = 0;
     let enabled = false;
     let used = false;
@@ -121,29 +120,24 @@
         const logo = document.createElement('img');
         logo.src = chrome.runtime.getURL('icons/icon128.png');
         logo.alt = '';
-        const copy = document.createElement('div');
-        copy.className = 'copy';
         const brand = document.createElement('strong');
         brand.textContent = 'Talon Defender';
-        const message = document.createElement('span');
-        message.textContent = text('bannerPreviewMessage');
-        copy.append(brand, message);
-        const plans = document.createElement('a');
+        const checkout = document.createElement('a');
         const lang = chrome.i18n.getUILanguage().toLowerCase().split('-')[0];
         const language = /^(nb|nn)$/.test(lang) ? 'no' :
             ['da','de','en','es','fi','fr','it','ja','ko','nl','no','sv'].includes(lang) ? lang : 'en';
-        plans.href = 'https://talondefender.com/' + language + '/pricing/';
-        plans.target = '_blank';
-        plans.rel = 'noopener noreferrer';
-        plans.textContent = text('bannerPreviewPlans');
-        const close = document.createElement('button');
-        close.type = 'button';
-        close.textContent = '×';
-        close.title = text('bannerPreviewHide');
-        close.setAttribute('aria-label', close.title);
+        checkout.href = 'https://talondefender.com/' + language + '/checkout/';
+        checkout.target = '_blank';
+        checkout.rel = 'noopener noreferrer';
+        const paidLabel = document.createElement('small');
+        paidLabel.textContent = text('bannerPreviewPaid');
+        checkout.append(text('bannerPreviewAutomatic'), paidLabel);
+        const hide = document.createElement('button');
+        hide.type = 'button';
+        hide.textContent = text('bannerPreviewHide');
         const offer = document.createElement('div');
         offer.className = 'offer';
-        offer.append(logo, copy, plans, close);
+        offer.append(logo, brand, hide, checkout);
         card.append(offer);
         shadow.append(card);
         const positioned = getComputedStyle(slot).position === 'static';
@@ -152,18 +146,8 @@
         if (positioned) slot.style.setProperty('position', 'relative', 'important');
         slot.append(host);
 
-        let timer;
         let lastFocus;
-        let hovered = false;
-        function disarm() { clearTimeout(timer); }
-        function arm() {
-            disarm();
-            if (!document.hidden && !hovered && !shadow.activeElement)
-                timer = setTimeout(finish, duration);
-        }
         function remove() {
-            disarm();
-            document.removeEventListener('visibilitychange', arm);
             observer.disconnect();
             host.remove();
             if (positioned && slot.style.position === 'relative' && slot.style.getPropertyPriority('position') === 'important') {
@@ -172,30 +156,40 @@
             }
             active = undefined;
         }
-        async function finish() {
-            const turn = revision;
+        async function hideForThisPage() {
             const answer = await policy().catch(() => null);
             if (active?.host !== host) return;
-            if (turn !== revision) { arm(); return; }
-            const canHide = answer?.enabled && frame.parentElement === slot && isDisplayAd(frame);
+            const canHide = enabled && answer?.enabled && frame.parentElement === slot && isDisplayAd(frame);
             const hadFocus = !!shadow.activeElement;
             remove();
             if (hadFocus && lastFocus?.isConnected) lastFocus.focus({ preventScroll: true });
             if (!canHide) return;
             // Only hide the identified creative. Publishers can reserve their own slot space.
-            const prior = frame.style.getPropertyValue('display');
-            const priority = frame.style.getPropertyPriority('display');
-            frame.style.setProperty('display', 'none', 'important');
-            const onReuse = new MutationObserver(() => {
-                if (!frame.isConnected || !isDisplayAd(frame)) restoreHidden?.();
-            });
+            let restoreFrame;
+            let hiddenFrame;
+            function followRotation() {
+                const next = slot.querySelector(':scope > iframe');
+                if (next && next === hiddenFrame && isDisplayAd(next)) return;
+                restoreFrame?.();
+                restoreFrame = undefined;
+                hiddenFrame = undefined;
+                if (!next || !isDisplayAd(next)) return;
+                const prior = next.style.getPropertyValue('display');
+                const priority = next.style.getPropertyPriority('display');
+                next.style.setProperty('display', 'none', 'important');
+                hiddenFrame = next;
+                restoreFrame = () => {
+                    if (next.style.display !== 'none' || next.style.getPropertyPriority('display') !== 'important') return;
+                    if (prior) next.style.setProperty('display', prior, priority);
+                    else next.style.removeProperty('display');
+                };
+            }
+            followRotation();
+            const onReuse = new MutationObserver(followRotation);
             onReuse.observe(slot, { childList: true, subtree: true, attributes: true, attributeFilter: ['id','src','data-ad-status'] });
             restoreHidden = () => {
                 onReuse.disconnect();
-                if (frame.style.display === 'none' && frame.style.getPropertyPriority('display') === 'important') {
-                    if (prior) frame.style.setProperty('display', prior, priority);
-                    else frame.style.removeProperty('display');
-                }
+                restoreFrame?.();
                 restoreHidden = undefined;
             };
         }
@@ -204,13 +198,8 @@
         });
         observer.observe(slot, { subtree: true, childList: true, attributes: true, attributeFilter: ['id','src','data-ad-status'] });
         active = { host, remove };
-        close.addEventListener('click', event => { if (event.isTrusted) void finish(); });
-        host.addEventListener('pointerenter', () => { hovered = true; disarm(); });
-        host.addEventListener('pointerleave', () => { hovered = false; arm(); });
-        host.addEventListener('focusin', event => { if (event.relatedTarget) lastFocus = event.relatedTarget; disarm(); });
-        host.addEventListener('focusout', () => queueMicrotask(arm));
-        document.addEventListener('visibilitychange', arm);
-        arm();
+        hide.addEventListener('click', event => { if (event.isTrusted) void hideForThisPage(); });
+        host.addEventListener('focusin', event => { if (event.relatedTarget) lastFocus = event.relatedTarget; });
     }
 
     function clearPreview() {
@@ -267,37 +256,53 @@
 .offer {
     box-sizing: border-box;
     max-width: 100%;
-    display: flex;
+    display: grid;
+    grid-template-columns: 28px auto auto auto;
     align-items: center;
-    justify-content: center;
-    gap: 10px;
-    padding: 6px 12px;
+    gap: 9px;
+    padding: 5px 10px;
     border: 1px solid rgba(212,240,239,.65);
     border-radius: 10px;
     color: white;
-    font: 14px/1.25 system-ui,sans-serif;
+    font: 14px/1.2 system-ui,sans-serif;
     background: rgba(9,32,40,.92);
 }
-
-img{width:32px; height:32px; object-fit:contain; flex:none}
-.copy{min-width:0; max-width:28ch}
-strong,span{display:block}
-strong{font-weight:700}
-span{font-size:13px; margin-top:2px}
-a,button{flex:none; font:600 13px/1.2 system-ui,sans-serif; cursor:pointer}
-a{background:#bcf5ee; color:#09242b; padding:7px 11px; border-radius:6px; text-decoration:none}
-button{background:transparent; color:white; border:0; font-size:22px; padding:2px 5px}
-a:focus-visible,button:focus-visible{outline:2px solid white; outline-offset:2px}
-
-@container (max-width:440px) and (min-height:84px){.offer{flex-wrap:wrap; align-content:center; gap:6px}
-.copy{max-width:calc(100% - 72px)}
+img { width: 100%; height: auto; }
+strong { font-weight: 700; }
+button, a {
+    box-sizing: border-box;
+    display: grid;
+    align-content: center;
+    min-width: 0;
+    min-height: 33px;
+    padding: 4px 9px;
+    border: 1px solid #83a4a9;
+    border-radius: 5px;
+    color: white;
+    background: transparent;
+    font: 600 13px/1.12 system-ui,sans-serif;
+    overflow-wrap: anywhere;
+    text-align: center;
+    text-decoration: none;
+    cursor: pointer;
 }
-
-@container (max-height:83px) and (max-width:550px){.offer{gap:6px; padding:3px 6px}
-img{width:22px; height:22px}
-.copy span{display:none}
-strong,a{font-size:12px}
-a{padding:5px 7px}
+a { color: #09242b; border-color: #bcf5ee; background: #bcf5ee; }
+small { display: block; font-size: 10px; font-weight: 500; }
+button:focus-visible, a:focus-visible { outline: 2px solid white; outline-offset: 1px; }
+@container (max-width: 540px) {
+    .offer { grid-template-columns: 21px minmax(0,auto) minmax(0,auto); gap: 5px; padding: 3px 5px; }
+    strong { display: none; }
+    button, a { font-size: 12px; padding: 3px 6px; }
+}
+@container (max-width: 320px) and (min-height: 130px) {
+    .offer { grid-template-columns: 22px 1fr; padding: 6px; }
+    strong { display: block; }
+    button, a { grid-column: 1 / -1; }
+}
+@container (max-width: 320px) and (max-height: 129px) {
+    .offer { grid-template-columns: 16px minmax(0, .8fr) minmax(0, 1.2fr); }
+    button, a { font-size: 11px; padding: 2px 3px; }
+    small { font-size: 9px; }
 }
 `;
     void refresh();

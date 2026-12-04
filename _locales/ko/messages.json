@@ -1,12 +1,12 @@
 {
-  "bannerPreviewMessage": {
-    "message": "이 광고는 곧 숨겨집니다. 더 많은 광고를 차단할까요?"
+  "bannerPreviewPaid": {
+    "message": "유료 요금제"
   },
-  "bannerPreviewPlans": {
-    "message": "요금제 보기"
+  "bannerPreviewAutomatic": {
+    "message": "광고 자동 숨기기"
   },
   "bannerPreviewHide": {
-    "message": "지금 광고 숨기기"
+    "message": "이 광고 숨기기"
   },
   "filterPacksSummaryUnavailable": {
     "message": "필터 팩 상태를 사용할 수 없습니다."

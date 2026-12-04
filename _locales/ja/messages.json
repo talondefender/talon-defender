@@ -1,12 +1,12 @@
 {
-  "bannerPreviewMessage": {
-    "message": "この広告はまもなく非表示になります。他の広告もブロックしますか？"
+  "bannerPreviewPaid": {
+    "message": "有料プラン"
   },
-  "bannerPreviewPlans": {
-    "message": "プランを見る"
+  "bannerPreviewAutomatic": {
+    "message": "広告を自動で非表示にする"
   },
   "bannerPreviewHide": {
-    "message": "今すぐ広告を非表示にする"
+    "message": "この広告を非表示にする"
   },
   "filterPacksSummaryUnavailable": {
     "message": "フィルターパックの状態を取得できません。"

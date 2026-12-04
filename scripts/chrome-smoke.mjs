@@ -97,29 +97,49 @@ async function testBannerPreview(context, control, state) {
     const visible = page.locator('#div-gpt-ad-demo ' + marker);
     await visible.waitFor({ timeout: 10000 });
     assert(await page.locator('#div-gpt-ad-mixed ' + marker).count() === 0, 'preview covered editorial content');
-    // Tab from the creative to the pricing link. Shadow controls must hold the timer.
-    const tabId = await getTabIdForUrl(control, page.url());
-    const details = await control.evaluate(async id => {
+    const readControls = async () => control.evaluate(async id => {
       const [row] = await chrome.scripting.executeScript({ target: { tabId: id }, func: () => {
         const root = chrome.dom.openOrClosedShadowRoot(document.querySelector('[data-talon-banner-preview]'));
-        root.querySelector('a').focus();
         const rect = root.querySelector('button').getBoundingClientRect();
+        const link = root.querySelector('a').getBoundingClientRect();
         return { href: root.querySelector('a').href, rel: root.querySelector('a').rel,
-          name: root.querySelector('button').getAttribute('aria-label'), x: rect.x + rect.width/2, y: rect.y + rect.height/2 };
+          name: root.querySelector('button').textContent, paid: root.querySelector('a small').textContent,
+          linkX: link.x + link.width/2, linkY: link.y + link.height/2,
+          x: rect.x + rect.width/2, y: rect.y + rect.height/2 };
       }});
       return row.result;
-    }, tabId);
-    assert(/^https:\/\/talondefender\.com\/[a-z]{2}\/pricing\/$/.test(details.href) &&
-      details.rel.includes('noreferrer') && details.name, 'preview controls invalid');
-    await page.waitForTimeout(4300);
-    assert(await visible.count() === 1, 'focused prompt disappeared');
+    }, await getTabIdForUrl(control, page.url()));
+    const details = await readControls();
+    assert(/^https:\/\/talondefender\.com\/[a-z]{2}\/checkout\/$/.test(details.href) &&
+      details.rel.includes('noreferrer') && details.name && details.paid, 'preview controls invalid');
+    await page.mouse.move(0, 0);
+    await page.waitForTimeout(5500);
+    assert(await visible.count() === 1 && await page.locator('#div-gpt-ad-demo iframe').isVisible(),
+      'a banner disappeared without a user action');
+    await context.route(details.href, route => route.fulfill({ contentType:'text/html', body:'<title>Checkout test</title>' }));
+    try {
+      const newTab = page.waitForEvent('popup');
+      await page.mouse.click(details.linkX, details.linkY);
+      const checkout = await newTab;
+      await checkout.waitForURL(details.href);
+      assert(await checkout.evaluate(() => document.referrer === ''), 'publisher was sent to checkout');
+      await checkout.close();
+    } finally { await context.unroute(details.href); }
+    await page.bringToFront();
+    assert(await visible.count() === 1, 'opening checkout hid the banner');
     await page.mouse.click(details.x, details.y);
     await visible.waitFor({ state: 'detached' });
     assert(await page.locator('#div-gpt-ad-demo iframe').isHidden(), 'manual hide did not hide ad');
     assert(await page.locator('#ordinary').isVisible(), 'ordinary iframe was hidden');
+    await addBanner();
+    await page.locator('#div-gpt-ad-demo iframe').waitFor({ state:'hidden' });
     await page.locator('#div-gpt-ad-mixed p').evaluate(el => el.remove());
     await page.waitForTimeout(650);
     assert(await page.locator(marker).count() === 0, 'a second banner prompted in the same document');
+    await page.reload();
+    await addBanner();
+    await visible.waitFor();
+    assert(await page.locator('#div-gpt-ad-demo iframe').isVisible(), 'refresh did not restore the banner');
 
     await page.mouse.move(0, 0);
     await open('allowed-publisher.test');
@@ -127,8 +147,10 @@ async function testBannerPreview(context, control, state) {
     assert(await page.locator(marker).count() === 0, 'Allowed Site received a preview');
     await open('another-publisher.test');
     await visible.waitFor();
-    await visible.waitFor({ state: 'detached', timeout: 8500 });
-    assert(await page.locator('#div-gpt-ad-demo iframe').isHidden(), 'timer did not hide the ad');
+    const second = await readControls();
+    await page.mouse.click(second.x, second.y);
+    await visible.waitFor({ state: 'detached' });
+    assert(await page.locator('#div-gpt-ad-demo iframe').isHidden(), 'manual preview failed on a second publisher');
     keepForRestoration = true;
     return page;
   } finally { if (!keepForRestoration) await page.close(); }

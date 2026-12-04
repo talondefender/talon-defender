@@ -1,12 +1,12 @@
 {
-  "bannerPreviewMessage": {
-    "message": "Wir blenden diese Anzeige aus. Mehr Werbung blockieren?"
+  "bannerPreviewPaid": {
+    "message": "Kostenpflichtig"
   },
-  "bannerPreviewPlans": {
-    "message": "Tarife ansehen"
+  "bannerPreviewAutomatic": {
+    "message": "Werbung automatisch ausblenden"
   },
   "bannerPreviewHide": {
-    "message": "Anzeige jetzt ausblenden"
+    "message": "Diese Anzeige ausblenden"
   },
   "filterPacksSummaryUnavailable": {
     "message": "Status der Filterpakete nicht verfügbar."

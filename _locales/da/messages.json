@@ -1,12 +1,12 @@
 {
-  "bannerPreviewMessage": {
-    "message": "Vi skjuler denne annonce. Vil du blokere flere?"
+  "bannerPreviewPaid": {
+    "message": "Betalt abonnement"
   },
-  "bannerPreviewPlans": {
-    "message": "Se abonnementer"
+  "bannerPreviewAutomatic": {
+    "message": "Skjul annoncer automatisk"
   },
   "bannerPreviewHide": {
-    "message": "Skjul annoncen nu"
+    "message": "Skjul denne annonce"
   },
   "filterPacksSummaryUnavailable": {
     "message": "Status for filterpakker er ikke tilgængelig."

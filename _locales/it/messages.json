@@ -1,12 +1,12 @@
 {
-  "bannerPreviewMessage": {
-    "message": "Nasconderemo questo annuncio. Vuoi bloccarne altri?"
+  "bannerPreviewPaid": {
+    "message": "Piano a pagamento"
   },
-  "bannerPreviewPlans": {
-    "message": "Vedi i piani"
+  "bannerPreviewAutomatic": {
+    "message": "Nascondi gli annunci automaticamente"
   },
   "bannerPreviewHide": {
-    "message": "Nascondi subito l’annuncio"
+    "message": "Nascondi questo annuncio"
   },
   "filterPacksSummaryUnavailable": {
     "message": "Stato dei pacchetti di filtri non disponibile."

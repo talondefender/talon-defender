@@ -1,12 +1,12 @@
 {
-  "bannerPreviewMessage": {
-    "message": "Vi döljer den här annonsen. Vill du blockera fler?"
+  "bannerPreviewPaid": {
+    "message": "Betalabonnemang"
   },
-  "bannerPreviewPlans": {
-    "message": "Visa abonnemang"
+  "bannerPreviewAutomatic": {
+    "message": "Dölj annonser automatiskt"
   },
   "bannerPreviewHide": {
-    "message": "Dölj annonsen nu"
+    "message": "Dölj den här annonsen"
   },
   "filterPacksSummaryUnavailable": {
     "message": "Status för filterpaket är inte tillgänglig."

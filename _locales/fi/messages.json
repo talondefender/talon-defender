@@ -1,12 +1,12 @@
 {
-  "bannerPreviewMessage": {
-    "message": "Piilotamme tämän mainoksen. Haluatko estää lisää?"
+  "bannerPreviewPaid": {
+    "message": "Maksullinen tilaus"
   },
-  "bannerPreviewPlans": {
-    "message": "Katso tilaukset"
+  "bannerPreviewAutomatic": {
+    "message": "Piilota mainokset automaattisesti"
   },
   "bannerPreviewHide": {
-    "message": "Piilota mainos nyt"
+    "message": "Piilota tämä mainos"
   },
   "filterPacksSummaryUnavailable": {
     "message": "Suodatinpakettien tila ei ole saatavilla."

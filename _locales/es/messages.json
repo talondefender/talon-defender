@@ -1,12 +1,12 @@
 {
-  "bannerPreviewMessage": {
-    "message": "Ocultaremos este anuncio. ¿Quieres bloquear más?"
+  "bannerPreviewPaid": {
+    "message": "Plan de pago"
   },
-  "bannerPreviewPlans": {
-    "message": "Ver planes"
+  "bannerPreviewAutomatic": {
+    "message": "Ocultar anuncios automáticamente"
   },
   "bannerPreviewHide": {
-    "message": "Ocultar anuncio ahora"
+    "message": "Ocultar este anuncio"
   },
   "filterPacksSummaryUnavailable": {
     "message": "Estado de los paquetes de filtros no disponible."
