@@ -1,4 +1,13 @@
 {
+  "bannerPreviewMessage": {
+    "message": "この広告はまもなく非表示になります。他の広告もブロックしますか？"
+  },
+  "bannerPreviewPlans": {
+    "message": "プランを見る"
+  },
+  "bannerPreviewHide": {
+    "message": "今すぐ広告を非表示にする"
+  },
   "filterPacksSummaryUnavailable": {
     "message": "フィルターパックの状態を取得できません。"
   },

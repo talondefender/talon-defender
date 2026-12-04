@@ -75,4 +75,6 @@ GitHub rule:
 
 ## Activation after purchase
 
+This local experiment also previews banner hiding after a confirmed expiry. On a protected site, one visible display-ad frame per page can show a Talon card for four seconds and then be hidden. Hover or keyboard focus pauses the timer. “Hide ad now” ends the preview immediately. The plans link opens the localized pricing page without sending the referring site. The publisher may reserve space for the hidden frame. The preview skips private browsing, allowed sites, YouTube and Talon pages. An active or trial license uses the normal filtering behavior.
+
 The checkout confirmation page on the official Talon Defender site can activate a paid license in the browser where it is installed. Only a top-level HTTPS confirmation page may use the dedicated readiness and activation messages. Activation uses the existing device verification and limits, preserves an existing different key or synced entitlement, and returns only the result. The popup still supports manual key entry. Chrome and Edge package smoke tests exercise the handoff with an isolated verifier.

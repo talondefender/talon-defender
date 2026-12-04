@@ -62,6 +62,7 @@
       "js/scripting/isolated-api.js": "Talon-approved empty-frame-context guards keep compiler-generated cosmetic code fail-closed on opaque or unavailable ancestors.",
       "js/scripting/youtube-ad-skip.js": "Talon-owned YouTube ad-skip lane. Do not import or copy uBO Lite's YouTube scriptlet/runtime strategy into this path; upstream uBO scriptlets are intentionally excluded from YouTube hosts.",
       "js/scripting/youtube-ad-feedback.js": "Talon-owned local presentation for active YouTube ad handling and expired protection.",
+      "js/scripting/banner-preview.js": "Talon-owned local banner experiment for expired protection.",
       "js/scripting/youtube-entitlement-observer.js": "Talon-owned presentation-only observer. Authoritative background policy is required before expired feedback; it never controls ad skipping or media playback.",
       "js/scripting/youtube-player-guard.js": "Talon-owned YouTube page-world guard: leaves YouTube player ad metadata intact, shields targeted enforcement/reset paths, and corrects SSAP restart loops without remote analytics or web-accessible script injection."
     },
@@ -88,6 +89,7 @@
     "js/single-flight.js",
     "js/site-key.js",
     "js/scripting/ad-shell-styles.js",
+    "js/scripting/banner-preview.js",
     "js/scripting/automation.js",
     "js/scripting/block-hints.js",
     "js/scripting/breakage-guard.js",

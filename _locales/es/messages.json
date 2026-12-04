@@ -1,4 +1,13 @@
 {
+  "bannerPreviewMessage": {
+    "message": "Ocultaremos este anuncio. ¿Quieres bloquear más?"
+  },
+  "bannerPreviewPlans": {
+    "message": "Ver planes"
+  },
+  "bannerPreviewHide": {
+    "message": "Ocultar anuncio ahora"
+  },
   "filterPacksSummaryUnavailable": {
     "message": "Estado de los paquetes de filtros no disponible."
   },

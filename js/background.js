@@ -10048,6 +10048,22 @@ function onMessage(
             });
             return true;
 
+        case 'getBannerPreviewPolicy': {
+            const hostname = normalizeHttpHostname(sender?.url || '');
+            if ( !hostname || sender?.id !== runtime.id || frameId !== 0 ||
+                !documentId || tabId === false || sender.tab.incognito ||
+                /(^|\.)(?:youtube(?:-nocookie)?\.com|talondefender\.com)$/.test(hostname) ||
+                !entitlementInitialized || !isStartupCoreReady() ) {
+                callback({ enabled: false });
+                return true;
+            }
+            Promise.all([readPopupEntitlementSnapshot(), getFilteringMode(hostname)])
+                .then(([status, level]) => callback({
+                    enabled: status.status === 'expired' && level > MODE_NONE,
+                })).catch(() => callback({ enabled: false }));
+            return true;
+        }
+
         case 'registerOverlaySession': {
             if (isEntitled() === false) {
                 callback({ ok: false, error: 'subscription_required' });
