@@ -249,27 +249,21 @@
             const logo = document.createElement('img');
             logo.src = chrome.runtime.getURL('icons/icon128.png');
             logo.alt = '';
-            entry.label = document.createElement('span');
-            button.append(logo, entry.label);
+            const label = document.createElement('span');
+            label.textContent = text('bannerPreviewHide');
+            button.setAttribute('aria-label', label.textContent);
+            button.title = label.textContent;
+            button.append(logo, label);
             shadow.append(button);
             for (const type of ['pointerdown','mousedown','pointerup','mouseup','touchstart','touchend']) {
                 button.addEventListener(type, event => event.stopPropagation(), { passive: true });
             }
             if (getComputedStyle(slot).position === 'static') entry.undoPosition = setStyle(slot, 'position', 'relative');
             entry.host = host;
-            entry.button = button;
             controls.set(host, entry);
             slot.append(host);
         }
         entry.host.toggleAttribute('data-compact', r.width < 160 || r.height < 36);
-        const creative = slot.matches('.videoCube.syndicatedItem,[data-ad-status="filled"]') ||
-            slot.querySelector('iframe,img,video,canvas,[role="img"]');
-        const label = text(creative ? 'bannerPreviewHide' : 'bannerPreviewHideSpace');
-        if (entry.label.textContent !== label) {
-            entry.label.textContent = label;
-            entry.button.setAttribute('aria-label', label);
-            entry.button.title = label;
-        }
     }
     function forget(entry) {
         sizes.unobserve(entry.slot);

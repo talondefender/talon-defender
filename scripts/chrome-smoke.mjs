@@ -100,20 +100,21 @@ async function testBannerPreview(context, control, state) {
     const offer = page.locator('[data-talon-banner-offer]');
     const key = 'bannerManualHideOfferV1';
     const frameLocator = page.locator('#div-gpt-ad-demo iframe');
-    const readControl = async (kind) => control.evaluate(async ({id, kind}) => {
-      const [row] = await chrome.scripting.executeScript({target:{tabId:id}, args:[kind], func: kind => {
-        const host = document.querySelector(kind === 'hide' ? '#div-gpt-ad-demo [data-talon-banner-preview]' : '[data-talon-banner-offer]');
+    const readControl = async (kind, slot = '#div-gpt-ad-demo') => control.evaluate(async ({id, kind, slot}) => {
+      const [row] = await chrome.scripting.executeScript({target:{tabId:id}, args:[kind, slot], func: (kind, slot) => {
+        const host = document.querySelector(kind === 'hide' ? slot + ' [data-talon-banner-preview]' : '[data-talon-banner-offer]');
         const root = chrome.dom.openOrClosedShadowRoot(host);
         const element = root.querySelector(kind === 'hide' ? 'button' : 'a');
         const rect = element.getBoundingClientRect();
         const frame = document.querySelector('#div-gpt-ad-demo iframe').getBoundingClientRect();
         return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, name: element.textContent,
+          ariaLabel: element.getAttribute('aria-label'), title: element.title,
           href: element.href, rel: element.rel, controls: root.querySelectorAll('a,button').length,
           paid: root.querySelector('small')?.textContent, question: root.querySelector('span')?.textContent,
           adExposed: kind !== 'hide' || document.elementFromPoint(frame.left+frame.width/2, frame.top+frame.height/2)?.tagName === 'IFRAME' };
       }});
       return row.result;
-    }, { id: await getTabIdForUrl(control, page.url()), kind });
+    }, { id: await getTabIdForUrl(control, page.url()), kind, slot });
     const waitCount = hides => waitFor('durable manual hide count ' + hides, async () => {
       const state = (await getLocalStorage(control, [key]))[key];
       return state?.hides === hides ? state : null;
@@ -138,6 +139,12 @@ async function testBannerPreview(context, control, state) {
     assert(await frameLocator.isVisible() && !await offer.count(), 'ad or offer changed without a click');
     await page.locator('#div-gpt-ad-lazy').evaluate(el => { el.style.minHeight = '80px'; });
     await page.locator('#div-gpt-ad-lazy ' + marker).waitFor();
+    const expectedLabel = await control.evaluate(() => chrome.i18n.getMessage('bannerPreviewHide'));
+    for (const slot of ['#div-gpt-ad-demo', '#div-gpt-ad-lazy']) {
+      const button = await readControl('hide', slot);
+      assert([button.name, button.ariaLabel, button.title].every(label => label === expectedLabel),
+        'inconsistent manual-hide label for ' + slot);
+    }
     const below = page.locator('#later');
     const before = (await below.boundingBox()).y;
     await hideAd();
