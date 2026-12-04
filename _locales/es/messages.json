@@ -2,8 +2,11 @@
   "bannerPreviewPaid": {
     "message": "Plan de pago"
   },
+  "bannerPreviewQuestion": {
+    "message": "¿Quieres que Talon oculte el próximo anuncio por ti?"
+  },
   "bannerPreviewAutomatic": {
-    "message": "Ocultar anuncios automáticamente"
+    "message": "Activar el bloqueo automático"
   },
   "bannerPreviewHide": {
     "message": "Ocultar este anuncio"

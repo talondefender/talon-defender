@@ -2,8 +2,11 @@
   "bannerPreviewPaid": {
     "message": "Offre payante"
   },
+  "bannerPreviewQuestion": {
+    "message": "Envie que Talon masque aussi la prochaine pub ?"
+  },
   "bannerPreviewAutomatic": {
-    "message": "Masquer les pubs automatiquement"
+    "message": "Activer le blocage automatique"
   },
   "bannerPreviewHide": {
     "message": "Masquer cette pub"

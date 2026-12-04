@@ -115,31 +115,13 @@
         const style = new CSSStyleSheet();
         style.replaceSync(STYLE);
         shadow.adoptedStyleSheets = [style];
-        const card = document.createElement('div');
-        card.className = 'card';
         const logo = document.createElement('img');
         logo.src = chrome.runtime.getURL('icons/icon128.png');
         logo.alt = '';
-        const brand = document.createElement('strong');
-        brand.textContent = 'Talon Defender';
-        const checkout = document.createElement('a');
-        const lang = chrome.i18n.getUILanguage().toLowerCase().split('-')[0];
-        const language = /^(nb|nn)$/.test(lang) ? 'no' :
-            ['da','de','en','es','fi','fr','it','ja','ko','nl','no','sv'].includes(lang) ? lang : 'en';
-        checkout.href = 'https://talondefender.com/' + language + '/checkout/';
-        checkout.target = '_blank';
-        checkout.rel = 'noopener noreferrer';
-        const paidLabel = document.createElement('small');
-        paidLabel.textContent = text('bannerPreviewPaid');
-        checkout.append(text('bannerPreviewAutomatic'), paidLabel);
         const hide = document.createElement('button');
         hide.type = 'button';
-        hide.textContent = text('bannerPreviewHide');
-        const offer = document.createElement('div');
-        offer.className = 'offer';
-        offer.append(logo, brand, hide, checkout);
-        card.append(offer);
-        shadow.append(card);
+        hide.append(logo, text('bannerPreviewHide'));
+        shadow.append(hide);
         const positioned = getComputedStyle(slot).position === 'static';
         const oldPosition = slot.style.getPropertyValue('position');
         const oldPriority = slot.style.getPropertyPriority('position');
@@ -156,10 +138,29 @@
             }
             active = undefined;
         }
+        function showOffer(anchor) {
+            host.removeAttribute('data-talon-banner-preview');
+            host.setAttribute('data-talon-banner-offer', '');
+            const question = document.createElement('span');
+            question.textContent = text('bannerPreviewQuestion');
+            const checkout = document.createElement('a');
+            const lang = chrome.i18n.getUILanguage().toLowerCase().split('-')[0];
+            const language = /^(nb|nn)$/.test(lang) ? 'no' :
+                ['da','de','en','es','fi','fr','it','ja','ko','nl','no','sv'].includes(lang) ? lang : 'en';
+            checkout.href = 'https://talondefender.com/' + language + '/checkout/';
+            checkout.target = '_blank';
+            checkout.rel = 'noopener noreferrer';
+            const paidLabel = document.createElement('small');
+            paidLabel.textContent = text('bannerPreviewPaid');
+            checkout.append(text('bannerPreviewAutomatic'), ' ', paidLabel);
+            shadow.replaceChildren(question, checkout);
+            anchor.after(host);
+        }
         async function hideForThisPage() {
             const answer = await policy().catch(() => null);
             if (active?.host !== host) return;
             const canHide = enabled && answer?.enabled && frame.parentElement === slot && isDisplayAd(frame);
+            const anchor = slot.closest('ins.adsbygoogle,[id^="div-gpt-ad-"],[data-google-query-id]') || slot;
             const hadFocus = !!shadow.activeElement;
             remove();
             if (hadFocus && lastFocus?.isConnected) lastFocus.focus({ preventScroll: true });
@@ -187,11 +188,18 @@
             followRotation();
             const onReuse = new MutationObserver(followRotation);
             onReuse.observe(slot, { childList: true, subtree: true, attributes: true, attributeFilter: ['id','src','data-ad-status'] });
-            restoreHidden = () => {
+            function restore() {
+                host.remove();
                 onReuse.disconnect();
                 restoreFrame?.();
                 restoreHidden = undefined;
-            };
+            }
+            restoreHidden = restore;
+            // The creative is already hidden. Storage or worker failure leaves it hidden.
+            const result = await chrome.runtime.sendMessage({ what: 'recordBannerManualHide' }).catch(() => null);
+            if (result?.offer && restoreHidden === restore && enabled && anchor.isConnected && hiddenFrame) {
+                showOffer(anchor);
+            }
         }
         const observer = new MutationObserver(() => {
             if (host.parentNode !== slot || frame.parentNode !== slot || !isDisplayAd(frame)) remove();
@@ -236,73 +244,56 @@
     all: initial !important;
     display: block !important;
     position: absolute !important;
-    inset: 0 !important;
+    right: 4px !important;
+    bottom: 4px !important;
+    max-width: calc(100% - 8px) !important;
     z-index: 2 !important;
-    container-type: size !important;
+    pointer-events: none !important;
     color-scheme: light !important;
 }
-.card {
-    box-sizing: border-box;
-    width: 100%;
-    height: 100%;
-    overflow: hidden;
-    display: grid;
-    place-items: center;
-    padding: 3px;
-    background: linear-gradient(115deg, rgba(116,175,180,.28), rgba(19,57,65,.36));
-    backdrop-filter: blur(3px);
-    border: 1px solid rgba(126,183,188,.7);
-}
-.offer {
-    box-sizing: border-box;
-    max-width: 100%;
-    display: grid;
-    grid-template-columns: 28px auto auto auto;
+button {
+    display: inline-flex;
     align-items: center;
-    gap: 9px;
-    padding: 5px 10px;
-    border: 1px solid rgba(212,240,239,.65);
-    border-radius: 10px;
+    gap: 5px;
+    min-height: 28px;
+    max-width: 100%;
+    padding: 3px 8px 3px 5px;
+    border: 1px solid rgba(255,255,255,.8);
+    border-radius: 6px;
+    background: rgba(15,37,45,.91);
     color: white;
-    font: 14px/1.2 system-ui,sans-serif;
-    background: rgba(9,32,40,.92);
-}
-img { width: 100%; height: auto; }
-strong { font-weight: 700; }
-button, a {
-    box-sizing: border-box;
-    display: grid;
-    align-content: center;
-    min-width: 0;
-    min-height: 33px;
-    padding: 4px 9px;
-    border: 1px solid #83a4a9;
-    border-radius: 5px;
-    color: white;
-    background: transparent;
-    font: 600 13px/1.12 system-ui,sans-serif;
-    overflow-wrap: anywhere;
-    text-align: center;
-    text-decoration: none;
+    font: 600 12px/1.25 system-ui,sans-serif;
+    pointer-events: auto;
     cursor: pointer;
 }
-a { color: #09242b; border-color: #bcf5ee; background: #bcf5ee; }
-small { display: block; font-size: 10px; font-weight: 500; }
-button:focus-visible, a:focus-visible { outline: 2px solid white; outline-offset: 1px; }
-@container (max-width: 540px) {
-    .offer { grid-template-columns: 21px minmax(0,auto) minmax(0,auto); gap: 5px; padding: 3px 5px; }
-    strong { display: none; }
-    button, a { font-size: 12px; padding: 3px 6px; }
+img { width: 16px; height: 16px; }
+:host([data-talon-banner-offer]) {
+    position: static !important;
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: baseline !important;
+    gap: 3px 8px !important;
+    box-sizing: border-box !important;
+    width: fit-content !important;
+    max-width: 100% !important;
+    padding: 6px 9px !important;
+    border-radius: 5px !important;
+    background: #edf6f5 !important;
+    color: #18343b !important;
+    font: 13px/1.45 system-ui,sans-serif !important;
 }
-@container (max-width: 320px) and (min-height: 130px) {
-    .offer { grid-template-columns: 22px 1fr; padding: 6px; }
-    strong { display: block; }
-    button, a { grid-column: 1 / -1; }
+a {
+    color: #075b61;
+    font-weight: 650;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    pointer-events: auto;
 }
-@container (max-width: 320px) and (max-height: 129px) {
-    .offer { grid-template-columns: 16px minmax(0, .8fr) minmax(0, 1.2fr); }
-    button, a { font-size: 11px; padding: 2px 3px; }
-    small { font-size: 9px; }
+small { display: inline-block; color: #41595d; font-size: 11px; font-weight: 500; }
+button:focus-visible, a:focus-visible {
+    outline: 2px solid #fff;
+    box-shadow: 0 0 0 4px #145960;
+    outline-offset: 1px;
 }
 `;
     void refresh();

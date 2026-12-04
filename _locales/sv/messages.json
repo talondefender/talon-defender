@@ -2,8 +2,11 @@
   "bannerPreviewPaid": {
     "message": "Betalabonnemang"
   },
+  "bannerPreviewQuestion": {
+    "message": "Vill du att Talon döljer nästa annons åt dig?"
+  },
   "bannerPreviewAutomatic": {
-    "message": "Dölj annonser automatiskt"
+    "message": "Aktivera automatisk blockering"
   },
   "bannerPreviewHide": {
     "message": "Dölj den här annonsen"

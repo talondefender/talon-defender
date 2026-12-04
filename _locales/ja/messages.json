@@ -2,8 +2,11 @@
   "bannerPreviewPaid": {
     "message": "有料プラン"
   },
+  "bannerPreviewQuestion": {
+    "message": "次の広告は Talon に自動で非表示にしてもらいますか？"
+  },
   "bannerPreviewAutomatic": {
-    "message": "広告を自動で非表示にする"
+    "message": "自動ブロックを有効にする"
   },
   "bannerPreviewHide": {
     "message": "この広告を非表示にする"

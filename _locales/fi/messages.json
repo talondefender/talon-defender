@@ -2,8 +2,11 @@
   "bannerPreviewPaid": {
     "message": "Maksullinen tilaus"
   },
+  "bannerPreviewQuestion": {
+    "message": "Haluatko Talonin piilottavan seuraavan mainoksen puolestasi?"
+  },
   "bannerPreviewAutomatic": {
-    "message": "Piilota mainokset automaattisesti"
+    "message": "Ota automaattinen esto käyttöön"
   },
   "bannerPreviewHide": {
     "message": "Piilota tämä mainos"

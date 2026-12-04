@@ -2,8 +2,11 @@
   "bannerPreviewPaid": {
     "message": "Paid plan"
   },
+  "bannerPreviewQuestion": {
+    "message": "Want Talon to hide the next one for you?"
+  },
   "bannerPreviewAutomatic": {
-    "message": "Hide ads automatically"
+    "message": "Turn on automatic blocking"
   },
   "bannerPreviewHide": {
     "message": "Hide this ad"

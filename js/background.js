@@ -4405,6 +4405,30 @@ async function syncRegionalRulesetOptOutState(enabledRulesets) {
     return true;
 }
 
+// Serialize the local read/modify/write across tabs. Only successful hides call this.
+const bannerOfferKey = 'bannerManualHideOfferV1';
+const bannerOfferIntervalMs = 7 * 24 * 60 * 60 * 1000;
+let bannerHideWrites = Promise.resolve();
+function recordBannerHide() {
+    const update = bannerHideWrites.then(async () => {
+        const state = await readLocalStrict(bannerOfferKey);
+        const lastOfferMs = Number.isSafeInteger(state?.lastOfferMs) ? state.lastOfferMs : 0;
+        const previous = Number.isInteger(state?.hides) ? Math.max(0, state.hides) : 0;
+        const hides = Math.min(3, previous + 1);
+        const now = Date.now();
+        const offer = hides === 3 && now - lastOfferMs >= bannerOfferIntervalMs;
+        if (offer || previous !== hides) {
+            await browser.storage.local.set({ [bannerOfferKey]: {
+                hides: offer ? 0 : hides,
+                lastOfferMs: offer ? now : lastOfferMs,
+            } });
+        }
+        return { offer };
+    });
+    bannerHideWrites = update.catch(() => {});
+    return update;
+}
+
 const readYoutubeFeedbackPolicy = async sender => {
     const hostname = normalizeHttpHostname(sender?.url || '');
     if ( sender?.id !== runtime.id || sender?.frameId !== 0 ||
@@ -10048,7 +10072,8 @@ function onMessage(
             });
             return true;
 
-        case 'getBannerPreviewPolicy': {
+        case 'getBannerPreviewPolicy':
+        case 'recordBannerManualHide': {
             const hostname = normalizeHttpHostname(sender?.url || '');
             if ( !hostname || sender?.id !== runtime.id || frameId !== 0 ||
                 !documentId || tabId === false || sender.tab.incognito ||
@@ -10058,9 +10083,11 @@ function onMessage(
                 return true;
             }
             Promise.all([readPopupEntitlementSnapshot(), getFilteringMode(hostname)])
-                .then(([status, level]) => callback({
-                    enabled: status.status === 'expired' && level > MODE_NONE,
-                })).catch(() => callback({ enabled: false }));
+                .then(([status, level]) => {
+                    const enabled = status.status === 'expired' && level > MODE_NONE;
+                    if (enabled && what === 'recordBannerManualHide') return recordBannerHide();
+                    return { enabled };
+                }).then(callback).catch(() => callback({ enabled: false }));
             return true;
         }
 

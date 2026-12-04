@@ -2,8 +2,11 @@
   "bannerPreviewPaid": {
     "message": "Kostenpflichtig"
   },
+  "bannerPreviewQuestion": {
+    "message": "Soll Talon die nächste Anzeige für dich ausblenden?"
+  },
   "bannerPreviewAutomatic": {
-    "message": "Werbung automatisch ausblenden"
+    "message": "Automatische Blockierung aktivieren"
   },
   "bannerPreviewHide": {
     "message": "Diese Anzeige ausblenden"

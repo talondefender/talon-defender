@@ -2,8 +2,11 @@
   "bannerPreviewPaid": {
     "message": "유료 요금제"
   },
+  "bannerPreviewQuestion": {
+    "message": "다음 광고는 Talon이 자동으로 숨겨 드릴까요?"
+  },
   "bannerPreviewAutomatic": {
-    "message": "광고 자동 숨기기"
+    "message": "자동 차단 켜기"
   },
   "bannerPreviewHide": {
     "message": "이 광고 숨기기"

@@ -95,62 +95,103 @@ async function testBannerPreview(context, control, state) {
       return;
     }
     const visible = page.locator('#div-gpt-ad-demo ' + marker);
-    await visible.waitFor({ timeout: 10000 });
-    assert(await page.locator('#div-gpt-ad-mixed ' + marker).count() === 0, 'preview covered editorial content');
-    const readControls = async () => control.evaluate(async id => {
-      const [row] = await chrome.scripting.executeScript({ target: { tabId: id }, func: () => {
-        const root = chrome.dom.openOrClosedShadowRoot(document.querySelector('[data-talon-banner-preview]'));
-        const rect = root.querySelector('button').getBoundingClientRect();
-        const link = root.querySelector('a').getBoundingClientRect();
-        return { href: root.querySelector('a').href, rel: root.querySelector('a').rel,
-          name: root.querySelector('button').textContent, paid: root.querySelector('a small').textContent,
-          linkX: link.x + link.width/2, linkY: link.y + link.height/2,
-          x: rect.x + rect.width/2, y: rect.y + rect.height/2 };
+    const offer = page.locator('[data-talon-banner-offer]');
+    const key = 'bannerManualHideOfferV1';
+    const frameLocator = page.locator('#div-gpt-ad-demo iframe');
+    const readControl = async (kind) => control.evaluate(async ({id, kind}) => {
+      const [row] = await chrome.scripting.executeScript({target:{tabId:id}, args:[kind], func: kind => {
+        const host = document.querySelector(kind === 'hide' ? '[data-talon-banner-preview]' : '[data-talon-banner-offer]');
+        const root = chrome.dom.openOrClosedShadowRoot(host);
+        const element = root.querySelector(kind === 'hide' ? 'button' : 'a');
+        const rect = element.getBoundingClientRect();
+        const frame = document.querySelector('#div-gpt-ad-demo iframe').getBoundingClientRect();
+        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, name: element.textContent,
+          href: element.href, rel: element.rel, controls: root.querySelectorAll('a,button').length,
+          paid: root.querySelector('small')?.textContent, question: root.querySelector('span')?.textContent,
+          adExposed: kind !== 'hide' || document.elementFromPoint(frame.left+frame.width/2, frame.top+frame.height/2)?.tagName === 'IFRAME' };
       }});
       return row.result;
-    }, await getTabIdForUrl(control, page.url()));
-    const details = await readControls();
-    assert(/^https:\/\/talondefender\.com\/[a-z]{2}\/checkout\/$/.test(details.href) &&
-      details.rel.includes('noreferrer') && details.name && details.paid, 'preview controls invalid');
-    await page.mouse.move(0, 0);
+    }, { id: await getTabIdForUrl(control, page.url()), kind });
+    const waitCount = hides => waitFor('durable manual hide count ' + hides, async () => {
+      const state = (await getLocalStorage(control, [key]))[key];
+      return state?.hides === hides ? state : null;
+    });
+    async function hideAd() {
+      await visible.waitFor();
+      const action = await readControl('hide');
+      assert(action.name && action.controls === 1 && !action.href && action.adExposed, 'corner control obscured the ad or exposed checkout');
+      await page.mouse.click(action.x, action.y);
+      await frameLocator.waitFor({ state:'hidden' });
+      await visible.waitFor({ state:'detached' });
+    }
+    async function expectQuiet(count) {
+      const state = await waitCount(count);
+      assert(await offer.count() === 0, 'unexpected automatic blocking offer');
+      return state;
+    }
+
+    await visible.waitFor();
+    assert(await page.locator('#div-gpt-ad-mixed ' + marker).count() === 0, 'preview covered editorial content');
     await page.waitForTimeout(5500);
-    assert(await visible.count() === 1 && await page.locator('#div-gpt-ad-demo iframe').isVisible(),
-      'a banner disappeared without a user action');
-    await context.route(details.href, route => route.fulfill({ contentType:'text/html', body:'<title>Checkout test</title>' }));
+    assert(await frameLocator.isVisible() && !await offer.count(), 'ad or offer changed without a click');
+    await hideAd();
+    await expectQuiet(1);
+    assert(await page.locator('#ordinary').isVisible(), 'ordinary iframe was hidden');
+    await addBanner();
+    await frameLocator.waitFor({ state:'hidden' });
+    assert((await getLocalStorage(control, [key]))[key].hides === 1, 'ad rotation counted a second hide');
+    await page.locator('#div-gpt-ad-mixed p').evaluate(el => el.remove());
+    await page.waitForTimeout(500);
+    assert(!await page.locator(marker).count(), 'a second banner prompted in the same document');
+    await page.reload();
+    await addBanner();
+    await visible.waitFor();
+    assert(await frameLocator.isVisible(), 'refresh did not restore the banner');
+
+    await open('allowed-publisher.test');
+    await page.waitForTimeout(650);
+    assert(!await page.locator(marker).count(), 'Allowed Site received a preview');
+    await open('another-publisher.test');
+    await hideAd();
+    await expectQuiet(2);
+    assert(await stopExtensionServiceWorker(context, control, new URL(control.url()).hostname), 'could not test persisted hides after worker restart');
+    await open('third-publisher.test');
+    await hideAd();
+    await offer.waitFor();
+    const firstOffer = await waitCount(0);
+    assert(firstOffer.lastOfferMs > 0, 'missing offer cooldown');
+    const details = await readControl('offer');
+    assert(details.controls === 1 && details.question && details.paid && details.rel.includes('noreferrer') &&
+      /^https:\/\/talondefender\.com\/[a-z]{2}\/checkout\/$/.test(details.href), 'offer copy or checkout link invalid');
+    await context.route(details.href, route => route.fulfill({contentType:'text/html', body:'<title>Checkout test</title>'}));
     try {
       const newTab = page.waitForEvent('popup');
-      await page.mouse.click(details.linkX, details.linkY);
+      await page.mouse.click(details.x, details.y);
       const checkout = await newTab;
       await checkout.waitForURL(details.href);
       assert(await checkout.evaluate(() => document.referrer === ''), 'publisher was sent to checkout');
       await checkout.close();
     } finally { await context.unroute(details.href); }
     await page.bringToFront();
-    assert(await visible.count() === 1, 'opening checkout hid the banner');
-    await page.mouse.click(details.x, details.y);
-    await visible.waitFor({ state: 'detached' });
-    assert(await page.locator('#div-gpt-ad-demo iframe').isHidden(), 'manual hide did not hide ad');
-    assert(await page.locator('#ordinary').isVisible(), 'ordinary iframe was hidden');
-    await addBanner();
-    await page.locator('#div-gpt-ad-demo iframe').waitFor({ state:'hidden' });
-    await page.locator('#div-gpt-ad-mixed p').evaluate(el => el.remove());
-    await page.waitForTimeout(650);
-    assert(await page.locator(marker).count() === 0, 'a second banner prompted in the same document');
-    await page.reload();
-    await addBanner();
-    await visible.waitFor();
-    assert(await page.locator('#div-gpt-ad-demo iframe').isVisible(), 'refresh did not restore the banner');
-
-    await page.mouse.move(0, 0);
-    await open('allowed-publisher.test');
-    await page.waitForTimeout(800);
-    assert(await page.locator(marker).count() === 0, 'Allowed Site received a preview');
+    for (const count of [1,2,3]) {
+      await open('banner-preview.test');
+      await hideAd();
+      const quiet = await expectQuiet(count);
+      assert(quiet.lastOfferMs === firstOffer.lastOfferMs, 'cooldown moved after quiet hide');
+    }
+    const week = 7 * 86400000;
+    await setLocalStorage(control, {[key]:{hides:3, lastOfferMs:Date.now()-week+60000}});
     await open('another-publisher.test');
+    await hideAd();
+    await page.waitForTimeout(300);
+    assert(!await offer.count(), 'offer reappeared before seven days');
+    await setLocalStorage(control, {[key]:{hides:3, lastOfferMs:Date.now()-week-1000}});
+    await open('third-publisher.test');
     await visible.waitFor();
-    const second = await readControls();
-    await page.mouse.click(second.x, second.y);
-    await visible.waitFor({ state: 'detached' });
-    assert(await page.locator('#div-gpt-ad-demo iframe').isHidden(), 'manual preview failed on a second publisher');
+    assert(!await offer.count(), 'passage of time alone displayed an offer');
+    await hideAd();
+    await offer.waitFor();
+    await waitCount(0);
     keepForRestoration = true;
     return page;
   } finally { if (!keepForRestoration) await page.close(); }
