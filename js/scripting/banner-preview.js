@@ -1,35 +1,29 @@
-// One cosmetic preview per top-level document in the local experiment.
+// Manual, per-slot cosmetic filtering for the expired-trial preview.
 (() => {
     if (window !== top || chrome.extension.inIncognitoContext) return;
-
-    const selector = [
-        'iframe[id^="google_ads_iframe_"]',
-        'iframe[id^="aswift_"]',
-        'iframe[src*="doubleclick.net/"]',
-        'iframe[src*="googlesyndication.com/"]',
-        'iframe[src*="adnxs.com/"]',
-    ].join(',');
     const policy = () => chrome.runtime.sendMessage({ what: 'getBannerPreviewPolicy' });
     const text = key => chrome.i18n.getMessage(key);
+    const onSite = host => location.hostname === host || location.hostname.endsWith('.' + host);
+    const cnn = onSite('cnn.com');
+    const fox = onSite('foxnews.com') || onSite('foxweather.com');
+    const publisherSelectors = [
+        '.trc_rbox .videoCube.syndicatedItem',
+        ...(cnn ? ['.ad-slot[data-ad-label-text]'] : []),
+        ...(fox ? ['.ad-container[class*="ad-h-" i][class*="ad-w-" i]'] : []),
+    ].join(',');
+    const googleSlot = 'ins.adsbygoogle[data-ad-slot],ins.adsbygoogle[data-ad-status],div[id^="div-gpt-ad-"],div[data-google-query-id]';
+    const frames = 'iframe[id^="google_ads_iframe_"],iframe[id^="aswift_"],iframe[src*="doubleclick.net/"],iframe[src*="googlesyndication.com/"],iframe[src*="adnxs.com/"]';
+    const candidates = [publisherSelectors, googleSlot, frames].join(',');
+    const excluded = 'dialog,nav,form,video,[role="dialog"],[inert],[contenteditable="true"]';
+    const preview = 'data-talon-banner-preview';
+    const entries = new Map();
+    const sheet = new CSSStyleSheet();
     let revision = 0;
     let enabled = false;
-    let used = false;
-    let scanTimer;
-    let active;
-    let restoreHidden;
+    let offer;
 
-    function isDisplayAd(frame) {
-        if (frame.closest('dialog,nav,form,video,[role="dialog"],[hidden],[inert]')) return false;
-        const slot = frame.parentElement;
-        if (!slot?.matches('div,ins') || slot.isContentEditable) return false;
-        for (const child of slot.childNodes) {
-            if (child === frame || child === active?.host || child.nodeType === Node.COMMENT_NODE) continue;
-            if (child.nodeType === Node.TEXT_NODE && !child.textContent.trim()) continue;
-            if (child.nodeType === Node.ELEMENT_NODE && child.matches('script,style,noscript')) continue;
-            return false;
-        }
-        const tagged = frame.closest('ins.adsbygoogle[data-ad-status="filled"],[id^="div-gpt-ad-"],[data-google-query-id]');
-        if (tagged && /^(?:google_ads_iframe_|aswift_)/.test(frame.id)) return true;
+    function isAdFrame(frame) {
+        if (frame.closest(googleSlot) && /^(?:google_ads_iframe_|aswift_)/.test(frame.id)) return true;
         try {
             const url = new URL(frame.getAttribute('src') || '', location.href);
             return /^https?:$/.test(url.protocol) &&
@@ -37,199 +31,248 @@
                 /^\/(?:pagead\/|gampad\/|safeframe\/|simgad\/|ttj(?:\/|$)|ifrm(?:\/|$))/.test(url.pathname);
         } catch { return false; }
     }
-
-    function visibleBanner(frame) {
-        if (!isDisplayAd(frame) || !frame.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
-        const r = frame.getBoundingClientRect();
-        const p = frame.parentElement.getBoundingClientRect();
-        if (r.width < 210 || r.height < 48 || r.height > 360 ||
-            Math.abs(r.width - p.width) > 10 || Math.abs(r.height - p.height) > 10 ||
-            Math.abs(r.left - p.left) > 6 || Math.abs(r.top - p.top) > 6) return false;
-        const x = r.left + r.width / 2;
-        const y = r.top + r.height / 2;
-        return x > 0 && y > 0 && x < innerWidth && y < innerHeight &&
-            document.elementFromPoint(x, y) === frame;
-    }
-
-    const visibleFrames = new Set();
-    const visibility = new IntersectionObserver(entries => {
-        for (const entry of entries) {
-            if (entry.isIntersecting) visibleFrames.add(entry.target);
-            else visibleFrames.delete(entry.target);
+    // A third-party frame can share a parent with an article, form or other embed.
+    // Only promote a generic wrapper if every visible-content branch is ad-owned.
+    function adOnly(node, depth = 0) {
+        if (depth > 5) return false;
+        for (const child of node.childNodes) {
+            if (child.nodeType === Node.TEXT_NODE && child.textContent.trim()) return false;
+            if (child.nodeType !== Node.ELEMENT_NODE || child.hasAttribute(preview) ||
+                child.matches('script,style,noscript,link')) continue;
+            if (child.matches('iframe') && isAdFrame(child)) continue;
+            if (child.matches('div,ins') && (child.matches(googleSlot) ||
+                child.matches('[id^="google_ads_iframe_"],[id^="aswift_"]') ||
+                child.querySelector(frames)) && adOnly(child, depth + 1)) continue;
+            return false;
         }
-        scheduleScan();
-    });
-    function trackFrames(root, attached) {
-        if (root.nodeType !== Node.ELEMENT_NODE) return;
-        const frames = root.localName === 'iframe' ? [root] : root.getElementsByTagName('iframe');
-        for (const frame of frames) {
-            if (attached && frame.matches(selector)) visibility.observe(frame);
-            else {
-                visibility.unobserve(frame);
-                visibleFrames.delete(frame);
-            }
+        return true;
+    }
+    function identify(node) {
+        if (!node.isConnected || node.closest(excluded)) return;
+        const publisher = node.closest(publisherSelectors);
+        if (publisher && (!cnn || !publisher.matches('.ad-slot') ||
+            publisher.querySelector('.ad[id^="ad_"]'))) return publisher;
+        if (node.matches('iframe') && !isAdFrame(node)) return;
+        let tagged = node.closest(googleSlot);
+        if (tagged && adOnly(tagged)) {
+            for (let outer = tagged.parentElement?.closest(googleSlot); outer && adOnly(outer);
+                outer = outer.parentElement?.closest(googleSlot)) tagged = outer;
+            return tagged;
         }
+        if (node.matches('iframe') && node.parentElement?.matches('div,ins') &&
+            adOnly(node.parentElement)) return node.parentElement;
     }
-    const changes = new MutationObserver(records => {
-        for (const change of records) {
-            if (change.type === 'attributes') trackFrames(change.target, true);
-            else {
-                for (const node of change.removedNodes) trackFrames(node, false);
-                for (const node of change.addedNodes) trackFrames(node, true);
-            }
+    function reservedShell(slot) {
+        if (cnn && slot.matches('.ad-slot')) {
+            const header = slot.closest('.ad-slot-header__wrapper');
+            if (header) return header;
         }
-        scheduleScan();
-    });
-    function stopSearching() {
-        changes.disconnect();
-        visibility.disconnect();
-        visibleFrames.clear();
-        clearTimeout(scanTimer);
-        scanTimer = undefined;
-        document.removeEventListener('scroll', scheduleScan, true);
-        window.removeEventListener('resize', scheduleScan);
+        let shell = slot;
+        const wrapper = '.ad-wrapper,.ad-wrap,.ad-container,.ad-shell,.ad-slot,.advertisement,.zone__ads,.container__ads,.pre-content,.freestar-ads';
+        while (shell.parentElement?.matches(wrapper)) {
+            const parent = shell.parentElement;
+            const onlySlot = [...parent.childNodes].every(node => node === shell ||
+                node.nodeType === Node.COMMENT_NODE ||
+                (node.nodeType === Node.TEXT_NODE && !node.textContent.trim()) ||
+                (node.nodeType === Node.ELEMENT_NODE && node.matches('script,style,noscript,link')));
+            if (!onlySlot) break;
+            shell = parent;
+        }
+        return shell;
     }
-    function scheduleScan() {
-        if (!enabled || used || !visibleFrames.size || document.hidden || scanTimer !== undefined) return;
-        scanTimer = setTimeout(() => {
-            scanTimer = undefined;
-            if (document.hidden || document.fullscreenElement || document.querySelector('dialog:modal')) return;
-            for (const frame of visibleFrames) {
-                if (visibleBanner(frame)) {
-                    show(frame);
-                    break;
-                }
-            }
-        }, 300);
+    function setStyle(node, prop, value) {
+        const original = node.style.getPropertyValue(prop);
+        const priority = node.style.getPropertyPriority(prop);
+        node.style.setProperty(prop, value, 'important');
+        return () => {
+            if (node.style.getPropertyValue(prop) !== value || node.style.getPropertyPriority(prop) !== 'important') return;
+            if (original) node.style.setProperty(prop, original, priority);
+            else node.style.removeProperty(prop);
+        };
     }
-
-    function show(frame) {
-        used = true;
-        stopSearching();
-        const slot = frame.parentElement;
+    function collapse(entry) {
+        const shell = reservedShell(entry.slot);
+        if (entry.shell === shell) return;
+        entry.undoCollapse?.();
+        entry.shell = shell;
+        const undo = [setStyle(shell, 'display', 'none')];
+        if (cnn && shell.matches('.ad-slot-header__wrapper')) {
+            const masthead = shell.closest('.header__wrapper-outer');
+            if (masthead) undo.push(setStyle(masthead, 'min-height', '0px'));
+        }
+        entry.undoCollapse = () => undo.forEach(restore => restore());
+    }
+    function makeHost(attr) {
         const host = document.createElement('div');
-        host.setAttribute('data-talon-banner-preview', '');
+        host.setAttribute(attr, '');
         host.setAttribute('role', 'region');
         host.setAttribute('aria-label', 'Talon Defender');
         const shadow = host.attachShadow({ mode: 'closed' });
-        const style = new CSSStyleSheet();
-        style.replaceSync(STYLE);
-        shadow.adoptedStyleSheets = [style];
-        const logo = document.createElement('img');
-        logo.src = chrome.runtime.getURL('icons/icon128.png');
-        logo.alt = '';
-        const hide = document.createElement('button');
-        hide.type = 'button';
-        hide.append(logo, text('bannerPreviewHide'));
-        shadow.append(hide);
-        const positioned = getComputedStyle(slot).position === 'static';
-        const oldPosition = slot.style.getPropertyValue('position');
-        const oldPriority = slot.style.getPropertyPriority('position');
-        if (positioned) slot.style.setProperty('position', 'relative', 'important');
-        slot.append(host);
-
-        let lastFocus;
-        function remove() {
-            observer.disconnect();
-            host.remove();
-            if (positioned && slot.style.position === 'relative' && slot.style.getPropertyPriority('position') === 'important') {
-                if (oldPosition) slot.style.setProperty('position', oldPosition, oldPriority);
-                else slot.style.removeProperty('position');
-            }
-            active = undefined;
-        }
-        function showOffer(anchor) {
-            host.removeAttribute('data-talon-banner-preview');
-            host.setAttribute('data-talon-banner-offer', '');
-            const question = document.createElement('span');
-            question.textContent = text('bannerPreviewQuestion');
-            const checkout = document.createElement('a');
-            const lang = chrome.i18n.getUILanguage().toLowerCase().split('-')[0];
-            const language = /^(nb|nn)$/.test(lang) ? 'no' :
-                ['da','de','en','es','fi','fr','it','ja','ko','nl','no','sv'].includes(lang) ? lang : 'en';
-            checkout.href = 'https://talondefender.com/' + language + '/checkout/';
-            checkout.target = '_blank';
-            checkout.rel = 'noopener noreferrer';
-            const paidLabel = document.createElement('small');
-            paidLabel.textContent = text('bannerPreviewPaid');
-            checkout.append(text('bannerPreviewAutomatic'), ' ', paidLabel);
-            shadow.replaceChildren(question, checkout);
-            anchor.after(host);
-        }
-        async function hideForThisPage() {
-            const answer = await policy().catch(() => null);
-            if (active?.host !== host) return;
-            const canHide = enabled && answer?.enabled && frame.parentElement === slot && isDisplayAd(frame);
-            const anchor = slot.closest('ins.adsbygoogle,[id^="div-gpt-ad-"],[data-google-query-id]') || slot;
-            const hadFocus = !!shadow.activeElement;
-            remove();
-            if (hadFocus && lastFocus?.isConnected) lastFocus.focus({ preventScroll: true });
-            if (!canHide) return;
-            // Only hide the identified creative. Publishers can reserve their own slot space.
-            let restoreFrame;
-            let hiddenFrame;
-            function followRotation() {
-                const next = slot.querySelector(':scope > iframe');
-                if (next && next === hiddenFrame && isDisplayAd(next)) return;
-                restoreFrame?.();
-                restoreFrame = undefined;
-                hiddenFrame = undefined;
-                if (!next || !isDisplayAd(next)) return;
-                const prior = next.style.getPropertyValue('display');
-                const priority = next.style.getPropertyPriority('display');
-                next.style.setProperty('display', 'none', 'important');
-                hiddenFrame = next;
-                restoreFrame = () => {
-                    if (next.style.display !== 'none' || next.style.getPropertyPriority('display') !== 'important') return;
-                    if (prior) next.style.setProperty('display', prior, priority);
-                    else next.style.removeProperty('display');
-                };
-            }
-            followRotation();
-            const onReuse = new MutationObserver(followRotation);
-            onReuse.observe(slot, { childList: true, subtree: true, attributes: true, attributeFilter: ['id','src','data-ad-status'] });
-            function restore() {
-                host.remove();
-                onReuse.disconnect();
-                restoreFrame?.();
-                restoreHidden = undefined;
-            }
-            restoreHidden = restore;
-            // The creative is already hidden. Storage or worker failure leaves it hidden.
-            const result = await chrome.runtime.sendMessage({ what: 'recordBannerManualHide' }).catch(() => null);
-            if (result?.offer && restoreHidden === restore && enabled && anchor.isConnected && hiddenFrame) {
-                showOffer(anchor);
-            }
-        }
-        const observer = new MutationObserver(() => {
-            if (host.parentNode !== slot || frame.parentNode !== slot || !isDisplayAd(frame)) remove();
-        });
-        observer.observe(slot, { subtree: true, childList: true, attributes: true, attributeFilter: ['id','src','data-ad-status'] });
-        active = { host, remove };
-        hide.addEventListener('click', event => { if (event.isTrusted) void hideForThisPage(); });
-        host.addEventListener('focusin', event => { if (event.relatedTarget) lastFocus = event.relatedTarget; });
+        shadow.adoptedStyleSheets = [sheet];
+        return { host, shadow };
     }
-
+    function closeOffer() {
+        offer?.remove();
+        offer = undefined;
+    }
+    function showOffer() {
+        closeOffer();
+        const { host, shadow } = makeHost('data-talon-banner-offer');
+        const question = document.createElement('span');
+        question.textContent = text('bannerPreviewQuestion');
+        const checkout = document.createElement('a');
+        const lang = chrome.i18n.getUILanguage().toLowerCase().split('-')[0];
+        const language = /^(nb|nn)$/.test(lang) ? 'no' :
+            ['da','de','en','es','fi','fr','it','ja','ko','nl','no','sv'].includes(lang) ? lang : 'en';
+        checkout.href = 'https://talondefender.com/' + language + '/checkout/';
+        checkout.target = '_blank';
+        checkout.rel = 'noopener noreferrer';
+        const paid = document.createElement('small');
+        paid.textContent = text('bannerPreviewPaid');
+        checkout.append(text('bannerPreviewAutomatic'), ' ', paid);
+        shadow.append(question, checkout);
+        host.popover = 'auto';
+        document.body.append(host);
+        host.showPopover();
+        // Escape and an outside click dismiss the browser's nonmodal popover.
+        host.addEventListener('toggle', event => {
+            if (event.newState === 'closed' && offer === host) closeOffer();
+        });
+        offer = host;
+    }
+    function removeControl(entry) {
+        entry.host?.remove();
+        entry.host = undefined;
+        entry.undoPosition?.();
+        entry.undoPosition = undefined;
+    }
+    function belongs(slot) {
+        if (identify(slot) === slot) return true;
+        return [...slot.children].some(child => child.matches(frames) && identify(child) === slot);
+    }
+    async function hide(entry) {
+        if (entry.pending || entry.hidden) return;
+        entry.pending = true;
+        try {
+            const answer = await policy().catch(() => null);
+            if (!enabled || !answer?.enabled || entries.get(entry.slot) !== entry || !belongs(entry.slot)) return;
+            entry.hidden = true;
+            removeControl(entry);
+            collapse(entry);
+            closeOffer();
+            const result = await chrome.runtime.sendMessage({ what: 'recordBannerManualHide' }).catch(() => null);
+            if (result?.offer && enabled && document.body) showOffer();
+        } finally { entry.pending = false; }
+    }
+    function redraw(entry) {
+        const { slot } = entry;
+        if (entry.hidden) { collapse(entry); return; }
+        const r = slot.getBoundingClientRect();
+        if (r.width < 36 || r.height < 24) { removeControl(entry); return; }
+        if (!entry.host || entry.host.parentElement !== slot) {
+            removeControl(entry);
+            const { host, shadow } = makeHost(preview);
+            const button = document.createElement('button');
+            button.type = 'button';
+            const logo = document.createElement('img');
+            logo.src = chrome.runtime.getURL('icons/icon128.png');
+            logo.alt = '';
+            entry.label = document.createElement('span');
+            button.append(logo, entry.label);
+            shadow.append(button);
+            button.addEventListener('click', event => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (event.isTrusted) void hide(entry);
+            });
+            if (getComputedStyle(slot).position === 'static') entry.undoPosition = setStyle(slot, 'position', 'relative');
+            entry.host = host;
+            entry.button = button;
+            slot.append(host);
+        }
+        entry.host.toggleAttribute('data-compact', r.width < 160 || r.height < 36);
+        const creative = slot.matches('.videoCube.syndicatedItem,[data-ad-status="filled"]') ||
+            slot.querySelector('iframe,img,video,canvas,[role="img"]');
+        const label = text(creative ? 'bannerPreviewHide' : 'bannerPreviewHideSpace');
+        if (entry.label.textContent !== label) {
+            entry.label.textContent = label;
+            entry.button.setAttribute('aria-label', label);
+            entry.button.title = label;
+        }
+    }
+    function forget(entry) {
+        sizes.unobserve(entry.slot);
+        entries.delete(entry.slot);
+        removeControl(entry);
+        entry.undoCollapse?.();
+    }
+    const sizes = new ResizeObserver(changes => {
+        for (const { target } of changes) {
+            const entry = entries.get(target);
+            if (entry) redraw(entry);
+        }
+    });
+    const dirty = new Set();
+    let timer;
+    function discover(root) {
+        if (root.nodeType !== Node.ELEMENT_NODE || root.hasAttribute(preview)) return;
+        if (root.matches(candidates)) dirty.add(root);
+        for (const node of root.querySelectorAll(candidates)) dirty.add(node);
+    }
+    function reconcile() {
+        timer = undefined;
+        for (const entry of entries.values()) {
+            if (!entry.slot.isConnected || !belongs(entry.slot)) forget(entry);
+            else redraw(entry);
+        }
+        for (const node of dirty) {
+            const slot = identify(node);
+            if (!slot || entries.has(slot)) continue;
+            const entry = { slot };
+            entries.set(slot, entry);
+            sizes.observe(slot);
+            redraw(entry);
+        }
+        dirty.clear();
+    }
+    const changes = new MutationObserver(records => {
+        let relevant = false;
+        for (const record of records) {
+            if (record.target.closest?.('[' + preview + '],[data-talon-banner-offer]')) continue;
+            if (record.type === 'attributes') {
+                if (record.target.matches(candidates)) dirty.add(record.target);
+                if (record.attributeName === 'class' && record.target.matches('.trc_rbox')) discover(record.target);
+                relevant ||= !!record.target.closest(candidates) || entries.has(record.target);
+            } else {
+                for (const node of record.addedNodes) discover(node);
+                relevant ||= !!record.target.closest?.(candidates) || record.removedNodes.length > 0;
+            }
+            const parent = record.target.closest?.(publisherSelectors + ',' + googleSlot);
+            if (parent) dirty.add(parent);
+        }
+        if ((relevant || dirty.size) && timer === undefined) timer = setTimeout(reconcile, 70);
+    });
     function clearPreview() {
-        stopSearching();
-        active?.remove();
-        restoreHidden?.();
+        changes.disconnect();
+        sizes.disconnect();
+        clearTimeout(timer);
+        timer = undefined;
+        dirty.clear();
+        for (const entry of entries.values()) forget(entry);
+        closeOffer();
     }
     async function refresh() {
         const turn = ++revision;
         const answer = await policy().catch(() => null);
         if (turn !== revision) return;
+        const before = enabled;
         enabled = answer?.enabled === true;
         if (!enabled) { clearPreview(); return; }
-        if (used) return;
-        trackFrames(document.documentElement, true);
-        changes.observe(document.documentElement, {
-            subtree: true, childList: true, attributes: true,
-            attributeFilter: ['src','id','data-ad-status','data-google-query-id'],
-        });
-        document.addEventListener('scroll', scheduleScan, { capture: true, passive: true });
-        window.addEventListener('resize', scheduleScan);
-        scheduleScan();
+        if (before) return;
+        discover(document.documentElement);
+        changes.observe(document.documentElement, { subtree: true, childList: true, attributes: true,
+            attributeFilter: ['class','id','src','data-ad-label-text','data-ad-slot','data-ad-status','data-google-query-id'] });
+        reconcile();
     }
     chrome.storage.onChanged.addListener((items, area) => {
         if (area === 'managed' || 'talonEntitlement' in items || 'filteringModeDetails' in items ||
@@ -247,7 +290,7 @@
     right: 4px !important;
     bottom: 4px !important;
     max-width: calc(50% - 8px) !important;
-    z-index: 2 !important;
+    z-index: 2147483646 !important;
     pointer-events: none !important;
     color-scheme: light !important;
 }
@@ -266,16 +309,22 @@ button {
     pointer-events: auto;
     cursor: pointer;
 }
+:host([data-compact]) button { padding: 2px; min-height: 22px; }
+:host([data-compact]) button span { display: none; }
 img { width: 16px; height: 16px; }
 :host([data-talon-banner-offer]) {
-    position: static !important;
+    position: fixed !important;
+    inset: auto 12px 12px auto !important;
+    margin: 0 !important;
+    border: 1px solid #9fbdbb !important;
+    box-shadow: 0 2px 12px #0003 !important;
     display: flex !important;
     flex-wrap: wrap !important;
     align-items: baseline !important;
     gap: 3px 8px !important;
     box-sizing: border-box !important;
     width: fit-content !important;
-    max-width: 100% !important;
+    max-width: calc(100vw - 24px) !important;
     padding: 6px 9px !important;
     border-radius: 5px !important;
     background: #edf6f5 !important;
@@ -296,5 +345,6 @@ button:focus-visible, a:focus-visible {
     outline-offset: 1px;
 }
 `;
+    sheet.replaceSync(STYLE);
     void refresh();
 })();

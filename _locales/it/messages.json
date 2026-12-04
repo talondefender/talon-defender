@@ -1,4 +1,7 @@
 {
+  "bannerPreviewHideSpace": {
+    "message": "Nascondi spazio pubblicitario"
+  },
   "bannerPreviewPaid": {
     "message": "Piano a pagamento"
   },

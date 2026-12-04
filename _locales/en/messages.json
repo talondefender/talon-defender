@@ -1,4 +1,7 @@
 {
+  "bannerPreviewHideSpace": {
+    "message": "Hide ad space"
+  },
   "bannerPreviewPaid": {
     "message": "Paid plan"
   },

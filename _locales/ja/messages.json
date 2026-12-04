@@ -1,4 +1,7 @@
 {
+  "bannerPreviewHideSpace": {
+    "message": "広告スペースを非表示"
+  },
   "bannerPreviewPaid": {
     "message": "有料プラン"
   },

@@ -1,4 +1,7 @@
 {
+  "bannerPreviewHideSpace": {
+    "message": "Skjul annonseplass"
+  },
   "bannerPreviewPaid": {
     "message": "Betalt abonnement"
   },

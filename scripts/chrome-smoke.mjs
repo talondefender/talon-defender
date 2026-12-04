@@ -73,7 +73,8 @@ async function testBannerPreview(context, control, state) {
   const markup = '<!doctype html><style>iframe{width:100%;height:90px;border:0;display:block} .slot{width:728px;max-width:100%}</style>' +
     '<div class="slot" id="div-gpt-ad-mixed"><p>Publisher content</p>' + frame + '</div>' +
     '<div class="slot"><iframe id="ordinary" srcdoc="Article embed"></iframe></div>' +
-    '<div class="slot" id="div-gpt-ad-demo"></div>' +
+    '<div class="ad-wrapper" style="min-height:110px;padding:8px"><div class="slot" id="div-gpt-ad-demo"></div></div>' +
+    '<div class="slot" id="div-gpt-ad-lazy"></div>' +
     '<button id="later">Load banner</button>';
   await page.route('https://*.test/**', route => route.fulfill({ contentType: 'text/html', body: markup }));
   const addBanner = () => page.locator('#div-gpt-ad-demo').evaluate((el, html) => { el.innerHTML = html; }, frame);
@@ -100,7 +101,7 @@ async function testBannerPreview(context, control, state) {
     const frameLocator = page.locator('#div-gpt-ad-demo iframe');
     const readControl = async (kind) => control.evaluate(async ({id, kind}) => {
       const [row] = await chrome.scripting.executeScript({target:{tabId:id}, args:[kind], func: kind => {
-        const host = document.querySelector(kind === 'hide' ? '[data-talon-banner-preview]' : '[data-talon-banner-offer]');
+        const host = document.querySelector(kind === 'hide' ? '#div-gpt-ad-demo [data-talon-banner-preview]' : '[data-talon-banner-offer]');
         const root = chrome.dom.openOrClosedShadowRoot(host);
         const element = root.querySelector(kind === 'hide' ? 'button' : 'a');
         const rect = element.getBoundingClientRect();
@@ -134,15 +135,21 @@ async function testBannerPreview(context, control, state) {
     assert(await page.locator('#div-gpt-ad-mixed ' + marker).count() === 0, 'preview covered editorial content');
     await page.waitForTimeout(5500);
     assert(await frameLocator.isVisible() && !await offer.count(), 'ad or offer changed without a click');
+    await page.locator('#div-gpt-ad-lazy').evaluate(el => { el.style.minHeight = '80px'; });
+    await page.locator('#div-gpt-ad-lazy ' + marker).waitFor();
+    const below = page.locator('#later');
+    const before = (await below.boundingBox()).y;
     await hideAd();
     await expectQuiet(1);
+    assert(before - (await below.boundingBox()).y >= 110, 'ad wrapper still reserved space after hide');
+    assert(await page.locator('#div-gpt-ad-lazy ' + marker).isVisible(), 'hiding one slot removed the other control');
     assert(await page.locator('#ordinary').isVisible(), 'ordinary iframe was hidden');
     await addBanner();
     await frameLocator.waitFor({ state:'hidden' });
     assert((await getLocalStorage(control, [key]))[key].hides === 1, 'ad rotation counted a second hide');
     await page.locator('#div-gpt-ad-mixed p').evaluate(el => el.remove());
-    await page.waitForTimeout(500);
-    assert(!await page.locator(marker).count(), 'a second banner prompted in the same document');
+    await page.locator('#div-gpt-ad-mixed ' + marker).waitFor();
+    assert(await page.locator(marker).count() === 2, 'multiple eligible slots did not get independent controls');
     await page.reload();
     await addBanner();
     await visible.waitFor();
@@ -1352,7 +1359,8 @@ const run = async () => {
     });
     assert(restoredStatus.status === 'trial', 'trial entitlement was not restored');
     await expiredBannerPage.waitForFunction(() =>
-      document.querySelector('#div-gpt-ad-demo iframe')?.style.display !== 'none');
+      document.querySelector('#div-gpt-ad-demo').parentElement.style.display !== 'none' &&
+      !document.querySelector('[data-talon-banner-offer]'));
     await expiredBannerPage.close();
 
     await waitFor('paywall allow-all removal', async () => {

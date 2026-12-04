@@ -1,4 +1,7 @@
 {
+  "bannerPreviewHideSpace": {
+    "message": "Masquer cet espace publicitaire"
+  },
   "bannerPreviewPaid": {
     "message": "Offre payante"
   },
