@@ -21,8 +21,11 @@
     const sheet = new CSSStyleSheet();
     const hiddenAttr = 'data-talon-banner-collapsed';
     const layout = new CSSStyleSheet();
+    const reducedShelf = '.article-list.small-shelf:has(> article[' + hiddenAttr + ']):not(:has(> article:nth-of-type(4)))';
     layout.replaceSync('[' + hiddenAttr + '] { display: none !important; }' +
-        (cnn ? '.header__wrapper-outer:has(.ad-slot-header__wrapper[' + hiddenAttr + ']) { min-height: 0 !important; }' : ''));
+        (cnn ? '.header__wrapper-outer:has(.ad-slot-header__wrapper[' + hiddenAttr + ']) { min-height: 0 !important; }' : '') +
+        (fox ? reducedShelf + ' { grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)) !important; }' +
+            reducedShelf + ' > .ad-container { grid-column: 1 / -1 !important; }' : ''));
     const widgetShells = new Map();
     const hiddenIds = new Set();
     let revision = 0;
