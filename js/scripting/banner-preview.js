@@ -246,7 +246,7 @@
     position: absolute !important;
     right: 4px !important;
     bottom: 4px !important;
-    max-width: calc(100% - 8px) !important;
+    max-width: calc(50% - 8px) !important;
     z-index: 2 !important;
     pointer-events: none !important;
     color-scheme: light !important;
