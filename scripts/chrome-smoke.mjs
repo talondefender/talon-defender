@@ -1359,7 +1359,7 @@ const run = async () => {
     });
     assert(restoredStatus.status === 'trial', 'trial entitlement was not restored');
     await expiredBannerPage.waitForFunction(() =>
-      document.querySelector('#div-gpt-ad-demo').parentElement.style.display !== 'none' &&
+      !document.querySelector('[data-talon-banner-collapsed]') &&
       !document.querySelector('[data-talon-banner-offer]'));
     await expiredBannerPage.close();
 

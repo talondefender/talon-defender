@@ -18,6 +18,12 @@
     const preview = 'data-talon-banner-preview';
     const entries = new Map();
     const sheet = new CSSStyleSheet();
+    const hiddenAttr = 'data-talon-banner-collapsed';
+    const layout = new CSSStyleSheet();
+    layout.replaceSync('[' + hiddenAttr + '] { display: none !important; }' +
+        (cnn ? '.header__wrapper-outer:has(.ad-slot-header__wrapper[' + hiddenAttr + ']) { min-height: 0 !important; }' : ''));
+    const widgetShells = new Map();
+    const hiddenIds = new Set();
     let revision = 0;
     let enabled = false;
     let offer;
@@ -90,17 +96,59 @@
             else node.style.removeProperty(prop);
         };
     }
+    function markShell(shell) {
+        if (!document.adoptedStyleSheets.includes(layout)) document.adoptedStyleSheets.push(layout);
+        shell.setAttribute(hiddenAttr, '');
+        const undoInline = shell.style.getPropertyPriority('display') === 'important' ?
+            setStyle(shell, 'display', 'none') : undefined;
+        return () => { shell.removeAttribute(hiddenAttr); undoInline?.(); };
+    }
+    function slotId(slot) {
+        if (slot.id.startsWith('div-gpt-ad-')) return slot.id;
+        if (cnn && slot.matches('.ad-slot')) return slot.querySelector('.ad[id^="ad_"]')?.id;
+        if (fox && slot.matches('.ad-container')) return slot.querySelector(':scope > .ad.gam[id]')?.id;
+    }
     function collapse(entry) {
         const shell = reservedShell(entry.slot);
         if (entry.shell === shell) return;
         entry.undoCollapse?.();
         entry.shell = shell;
-        const undo = [setStyle(shell, 'display', 'none')];
-        if (cnn && shell.matches('.ad-slot-header__wrapper')) {
-            const masthead = shell.closest('.header__wrapper-outer');
-            if (masthead) undo.push(setStyle(masthead, 'min-height', '0px'));
+        entry.undoCollapse = markShell(shell);
+    }
+    // Keep a mixed recommendation row until its remaining content has gone.
+    function updateWidgets() {
+        const widgets = new Set();
+        for (const {slot, hidden} of entries.values()) {
+            if (hidden && slot.matches('.videoCube.syndicatedItem')) {
+                const widget = slot.closest('.trc_rbox.trc-content-sponsored');
+                if (widget) widgets.add(widget);
+            }
         }
-        entry.undoCollapse = () => undo.forEach(restore => restore());
+        const needed = new Set();
+        for (const widget of widgets) {
+            if (widget.querySelector('.videoCube:not([' + hiddenAttr + '])')) continue;
+            let shell = widget;
+            while (shell.parentElement) {
+                const parent = shell.parentElement;
+                const siblings = [...parent.children].filter(el => el !== shell && !el.matches('script,style,link,noscript'));
+                if (parent.matches('.trc_rbox_container,.trc_related_container,.vendor-unit.taboola-unit') ||
+                    (parent.matches('div:not([class])') && parent.closest('.trc_rbox_container'))) {
+                    if (siblings.length) break;
+                } else if (fox && parent.matches('.vendor') && shell.matches('.vendor-unit.taboola-unit')) {
+                    if (siblings.some(el => !el.matches('.vendor-unit.taboola-unit') || getComputedStyle(el).display !== 'none')) break;
+                } else if (!(fox && parent.matches('article') && shell.matches('.vendor') && !siblings.length)) break;
+                shell = parent;
+            }
+            needed.add(shell);
+        }
+        for (const [shell, undo] of widgetShells) {
+            if (needed.has(shell)) continue;
+            undo();
+            widgetShells.delete(shell);
+        }
+        for (const shell of needed) {
+            if (!widgetShells.has(shell)) widgetShells.set(shell, markShell(shell));
+        }
     }
     function makeHost(attr) {
         const host = document.createElement('div');
@@ -159,6 +207,9 @@
             entry.hidden = true;
             removeControl(entry);
             collapse(entry);
+            const id = slotId(entry.slot);
+            if (id) hiddenIds.add(id);
+            updateWidgets();
             closeOffer();
             const result = await chrome.runtime.sendMessage({ what: 'recordBannerManualHide' }).catch(() => null);
             if (result?.offer && enabled && document.body) showOffer();
@@ -180,6 +231,9 @@
             entry.label = document.createElement('span');
             button.append(logo, entry.label);
             shadow.append(button);
+            for (const type of ['pointerdown','mousedown','pointerup','mouseup','touchstart','touchend']) {
+                button.addEventListener(type, event => event.stopPropagation(), { passive: true });
+            }
             button.addEventListener('click', event => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -213,6 +267,7 @@
         }
     });
     const dirty = new Set();
+    const touched = new Set();
     let timer;
     function discover(root) {
         if (root.nodeType !== Node.ELEMENT_NODE || root.hasAttribute(preview)) return;
@@ -223,17 +278,19 @@
         timer = undefined;
         for (const entry of entries.values()) {
             if (!entry.slot.isConnected || !belongs(entry.slot)) forget(entry);
-            else redraw(entry);
+            else if (entry.hidden || touched.has(entry.slot) || entry.host?.isConnected === false) redraw(entry);
         }
         for (const node of dirty) {
             const slot = identify(node);
             if (!slot || entries.has(slot)) continue;
-            const entry = { slot };
+            const entry = { slot, hidden: hiddenIds.has(slotId(slot)) };
             entries.set(slot, entry);
             sizes.observe(slot);
             redraw(entry);
         }
         dirty.clear();
+        touched.clear();
+        updateWidgets();
     }
     const changes = new MutationObserver(records => {
         let relevant = false;
@@ -249,6 +306,9 @@
             }
             const parent = record.target.closest?.(publisherSelectors + ',' + googleSlot);
             if (parent) dirty.add(parent);
+            if (parent) touched.add(parent);
+            if (entries.has(record.target)) touched.add(record.target);
+            if (entries.has(record.target.parentElement)) touched.add(record.target.parentElement);
         }
         if ((relevant || dirty.size) && timer === undefined) timer = setTimeout(reconcile, 70);
     });
@@ -258,7 +318,12 @@
         clearTimeout(timer);
         timer = undefined;
         dirty.clear();
+        touched.clear();
         for (const entry of entries.values()) forget(entry);
+        updateWidgets();
+        hiddenIds.clear();
+        document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== layout);
+        window.removeEventListener('resize', updateWidgets);
         closeOffer();
     }
     async function refresh() {
@@ -269,6 +334,7 @@
         enabled = answer?.enabled === true;
         if (!enabled) { clearPreview(); return; }
         if (before) return;
+        window.addEventListener('resize', updateWidgets);
         discover(document.documentElement);
         changes.observe(document.documentElement, { subtree: true, childList: true, attributes: true,
             attributeFilter: ['class','id','src','data-ad-label-text','data-ad-slot','data-ad-status','data-google-query-id'] });
