@@ -1,15 +1,15 @@
 {
-  "bannerPreviewPaid": {
-    "message": "Betalt abonnement"
+  "bannerPreviewMessage": {
+    "message": "{link} for automatisk at skjule annoncer."
   },
-  "bannerPreviewQuestion": {
-    "message": "Skal Talon skjule den næste annonce for dig?"
+  "bannerPreviewActivate": {
+    "message": "Aktivér Talon Defender"
   },
-  "bannerPreviewAutomatic": {
-    "message": "Slå automatisk blokering til"
+  "bannerPreviewDismiss": {
+    "message": "Luk besked"
   },
   "bannerAdHidden": {
-    "message": "Annoncen er skjult"
+    "message": "Annoncen er skjult."
   },
   "bannerPreviewHide": {
     "message": "Skjul denne annonce"

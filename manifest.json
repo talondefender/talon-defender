@@ -346,7 +346,7 @@
   "storage": {
     "managed_schema": "managed_storage.json"
   },
-  "version": "0.1.26",
+  "version": "0.1.27",
   "web_accessible_resources": [
     {
       "resources": [ "icons/icon128.png" ],

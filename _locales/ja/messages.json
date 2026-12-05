@@ -1,15 +1,15 @@
 {
-  "bannerPreviewPaid": {
-    "message": "有料プラン"
+  "bannerPreviewMessage": {
+    "message": "広告を自動で非表示にするには、{link}。"
   },
-  "bannerPreviewQuestion": {
-    "message": "次の広告は Talon に自動で非表示にしてもらいますか？"
+  "bannerPreviewActivate": {
+    "message": "Talon Defender を有効にしてください"
   },
-  "bannerPreviewAutomatic": {
-    "message": "自動ブロックを有効にする"
+  "bannerPreviewDismiss": {
+    "message": "メッセージを閉じる"
   },
   "bannerAdHidden": {
-    "message": "広告を非表示にしました"
+    "message": "広告を非表示にしました。"
   },
   "bannerPreviewHide": {
     "message": "この広告を非表示にする"

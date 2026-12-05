@@ -69,6 +69,7 @@ async function testBannerPreview(context, control, state) {
   const page = await context.newPage();
   let keepForRestoration = false;
   const marker = '[data-talon-banner-preview]';
+  const buttonHost = slot => marker + ':has(+ ' + slot + '),' + slot + ' > ' + marker;
   const frame = '<iframe id="google_ads_iframe_fixture" srcdoc="Banner"></iframe>';
   const markup = '<!doctype html><style>iframe{width:100%;height:90px;border:0;display:block} .slot{width:728px;max-width:100%}</style>' +
     '<div class="slot" id="div-gpt-ad-mixed"><p>Publisher content</p>' + frame + '</div>' +
@@ -96,13 +97,13 @@ async function testBannerPreview(context, control, state) {
       }
       return;
     }
-    const visible = page.locator('#div-gpt-ad-demo ' + marker);
+    const visible = page.locator(buttonHost('#div-gpt-ad-demo'));
     const offer = page.locator('[data-talon-banner-offer]');
     const key = 'bannerManualHideOfferV1';
     const frameLocator = page.locator('#div-gpt-ad-demo iframe');
-    const readControl = async (kind, slot = '#div-gpt-ad-demo') => control.evaluate(async ({id, kind, slot}) => {
-      const [row] = await chrome.scripting.executeScript({target:{tabId:id}, args:[kind, slot], func: (kind, slot) => {
-        const host = document.querySelector(kind === 'hide' ? slot + ' [data-talon-banner-preview]' : '[data-talon-banner-offer]');
+    const readControl = async (kind, slot = '#div-gpt-ad-demo') => control.evaluate(async ({id, kind, selector}) => {
+      const [row] = await chrome.scripting.executeScript({target:{tabId:id}, args:[kind, selector], func: (kind, selector) => {
+        const host = document.querySelector(selector);
         const root = chrome.dom.openOrClosedShadowRoot(host);
         const element = root.querySelector(kind === 'hide' ? 'button' : 'a');
         const rect = element.getBoundingClientRect();
@@ -110,11 +111,14 @@ async function testBannerPreview(context, control, state) {
         return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, name: element.textContent,
           ariaLabel: element.getAttribute('aria-label'), title: element.title,
           href: element.href, rel: element.rel, controls: root.querySelectorAll('a,button').length,
-          paid: root.querySelector('small')?.textContent, question: root.querySelector('span')?.textContent,
+          copy: root.querySelector('p')?.textContent, logo: root.querySelector('img')?.getAttribute('src'),
+          aboveAd: rect.bottom <= frame.top + 1,
+          inFlow: kind === 'offer' && host.nextElementSibling?.matches('.ad-wrapper[data-talon-banner-collapsed]') && getComputedStyle(host).position === 'relative',
+          dismiss: root.querySelector('.dismiss')?.getAttribute('aria-label'),
           adExposed: kind !== 'hide' || document.elementFromPoint(frame.left+frame.width/2, frame.top+frame.height/2)?.tagName === 'IFRAME' };
       }});
       return row.result;
-    }, { id: await getTabIdForUrl(control, page.url()), kind, slot });
+    }, { id: await getTabIdForUrl(control, page.url()), kind, selector: kind === 'hide' ? buttonHost(slot) : '[data-talon-banner-offer]' });
     const waitCount = hides => waitFor('durable manual hide count ' + hides, async () => {
       const state = (await getLocalStorage(control, [key]))[key];
       return state?.hides === hides ? state : null;
@@ -122,7 +126,7 @@ async function testBannerPreview(context, control, state) {
     async function hideAd() {
       await visible.waitFor();
       const action = await readControl('hide');
-      assert(action.name && action.controls === 1 && !action.href && action.adExposed, 'corner control obscured the ad or exposed checkout');
+      assert(action.name && action.controls === 1 && !action.href && action.adExposed && action.aboveAd, 'hide button obscured the ad or exposed checkout');
       await page.mouse.click(action.x, action.y);
       await frameLocator.waitFor({ state:'hidden' });
       await visible.waitFor({ state:'detached' });
@@ -134,11 +138,11 @@ async function testBannerPreview(context, control, state) {
     }
 
     await visible.waitFor();
-    assert(await page.locator('#div-gpt-ad-mixed ' + marker).count() === 0, 'preview covered editorial content');
+    assert(await page.locator(buttonHost('#div-gpt-ad-mixed')).count() === 0, 'preview covered editorial content');
     await page.waitForTimeout(5500);
     assert(await frameLocator.isVisible() && !await offer.count(), 'ad or offer changed without a click');
     await page.locator('#div-gpt-ad-lazy').evaluate(el => { el.style.minHeight = '80px'; });
-    await page.locator('#div-gpt-ad-lazy ' + marker).waitFor();
+    await page.locator(buttonHost('#div-gpt-ad-lazy')).waitFor();
     const expectedLabel = await control.evaluate(() => chrome.i18n.getMessage('bannerPreviewHide'));
     for (const slot of ['#div-gpt-ad-demo', '#div-gpt-ad-lazy']) {
       const button = await readControl('hide', slot);
@@ -158,13 +162,13 @@ async function testBannerPreview(context, control, state) {
     });
     await page.locator('#rotated-story').waitFor({ state: 'visible' });
     assert(await frameLocator.isHidden(), 'restoring publisher content also restored the hidden ad');
-    assert(await page.locator('#div-gpt-ad-lazy ' + marker).isVisible(), 'hiding one slot removed the other control');
+    assert(await page.locator(buttonHost('#div-gpt-ad-lazy')).isVisible(), 'hiding one slot removed the other control');
     assert(await page.locator('#ordinary').isVisible(), 'ordinary iframe was hidden');
     await addBanner();
     await frameLocator.waitFor({ state:'hidden' });
     assert((await getLocalStorage(control, [key]))[key].hides === 1, 'ad rotation counted a second hide');
     await page.locator('#div-gpt-ad-mixed p').evaluate(el => el.remove());
-    await page.locator('#div-gpt-ad-mixed ' + marker).waitFor();
+    await page.locator(buttonHost('#div-gpt-ad-mixed')).waitFor();
     assert(await page.locator(marker).count() === 2, 'multiple eligible slots did not get independent controls');
     await page.reload();
     await addBanner();
@@ -184,7 +188,9 @@ async function testBannerPreview(context, control, state) {
     const firstOffer = await waitCount(0);
     assert(firstOffer.lastOfferMs > 0, 'missing offer cooldown');
     const details = await readControl('offer');
-    assert(details.controls === 1 && details.question && details.paid && details.rel.includes('noreferrer') &&
+    assert(details.controls === 2 && details.dismiss && details.inFlow && details.logo?.endsWith('/icons/icon128.png') &&
+      details.copy === 'Ad hidden. To hide ads automatically, activate Talon Defender.' &&
+      details.name === 'activate Talon Defender' && details.rel.includes('noreferrer') &&
       /^https:\/\/talondefender\.com\/[a-z]{2}\/checkout\/$/.test(details.href), 'offer copy or checkout link invalid');
     await context.route(details.href, route => route.fulfill({contentType:'text/html', body:'<title>Checkout test</title>'}));
     try {
@@ -212,10 +218,10 @@ async function testBannerPreview(context, control, state) {
     await open('third-publisher.test');
     await visible.waitFor();
     assert(!await offer.count(), 'passage of time alone displayed an offer');
-    await control.evaluate(async id => chrome.scripting.executeScript({target:{tabId:id}, func: () => {
-      const host = document.querySelector('#div-gpt-ad-demo [data-talon-banner-preview]');
+    await control.evaluate(async ({id,selector}) => chrome.scripting.executeScript({target:{tabId:id}, args:[selector], func: selector => {
+      const host = document.querySelector(selector);
       chrome.dom.openOrClosedShadowRoot(host).querySelector('button').focus();
-    }}), await getTabIdForUrl(control, page.url()));
+    }}), {id:await getTabIdForUrl(control, page.url()), selector:buttonHost('#div-gpt-ad-demo')});
     await page.keyboard.press('Enter');
     await offer.waitFor();
     await waitCount(0);
@@ -231,6 +237,34 @@ async function testBannerPreview(context, control, state) {
     await page.keyboard.press('Escape');
     await offer.waitFor({ state:'detached' });
     assert(await page.evaluate(() => document.activeElement.hasAttribute('data-talon-hide-status')), 'Escape lost the reading position');
+    await page.evaluate(() => {
+      const widget = document.createElement('section');
+      widget.id = 'mixed-widget';
+      widget.className = 'trc_rbox_container';
+      widget.innerHTML = '<div class="trc_rbox trc-content-sponsored"><div style="display:flow-root;overflow:hidden">' +
+        '<div class="videoCube syndicatedItem" id="sponsored-tile" style="float:left;width:200px"><div style="height:80px">Sponsored story</div></div>' +
+        '<div class="videoCube" id="editorial-tile">Publisher story</div></div></div>';
+      document.body.append(widget);
+    });
+    await page.locator('#sponsored-tile > ' + marker).waitFor();
+    await setLocalStorage(control, {[key]:{hides:2,lastOfferMs:0}});
+    const tileAction = await readControl('hide', '#sponsored-tile');
+    await page.mouse.click(tileAction.x, tileAction.y);
+    await page.locator('[data-talon-banner-offer]:has(+ #mixed-widget)').waitFor();
+    assert(await page.locator('#editorial-tile').isVisible(), 'inline confirmation removed an editorial tile');
+    const closePoint = await control.evaluate(async id => {
+      const [row] = await chrome.scripting.executeScript({target:{tabId:id},func:async () => {
+        const host = document.querySelector('[data-talon-banner-offer]');
+        const shadow = chrome.dom.openOrClosedShadowRoot(host);
+        await shadow.querySelector('img').decode();
+        const rect = shadow.querySelector('.dismiss').getBoundingClientRect();
+        return {x:rect.x+rect.width/2, y:rect.y+rect.height/2};
+      }});
+      return row.result;
+    }, await getTabIdForUrl(control, page.url()));
+    await page.mouse.click(closePoint.x, closePoint.y);
+    await offer.waitFor({state:'detached'});
+    assert(await page.locator('#sponsored-tile').isHidden(), 'dismissing the confirmation restored the ad');
     keepForRestoration = true;
     return page;
   } finally { if (!keepForRestoration) await page.close(); }

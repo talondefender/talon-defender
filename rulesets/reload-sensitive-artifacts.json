@@ -1,10 +1,10 @@
 {
   "version": 1,
-  "fingerprint": "09ca2217706abed6ec8a5330d1ed4d4a988884fba7c6f27f8f3bd5dec985f4cd",
+  "fingerprint": "f746d637e4e1853fdd1264aa03115b592b61561f097a18ad69d2ec9644eed162",
   "resources": {
     "/js/scripting/ad-shell-styles.js": "e45a9e16e76b53b9e79ae6b7ded6703d6b6129908f70c4073fd19101c4a6da7c",
     "/js/scripting/automation.js": "49512cd8445a87682389b1878b383c9333664fa086df2a71b7853fd4b87f46b6",
-    "/js/scripting/banner-preview.js": "c41ebdf1c6ebc4a3191990ee74c912a6e54c676545a8e321da29ec7c589b2de0",
+    "/js/scripting/banner-preview.js": "e1c16c74acbf19ae71d38056ac77912004177a99401ca449f84a486da182aaa7",
     "/js/scripting/block-hints.js": "652db3a6a48be779830519a73b1f4c06c0e77552970039768436789258a75e81",
     "/js/scripting/breakage-guard.js": "a12991c25b0b2a12fa49b5a14341434189e3879ec7f02bc1a8579e3ba7bf28b1",
     "/js/scripting/cooperative-scheduler.js": "70af6fb24e90dce1a6046f66931b5985811a0738c38555c15c889dc581999c7f",

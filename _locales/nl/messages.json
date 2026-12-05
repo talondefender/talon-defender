@@ -1,15 +1,15 @@
 {
-  "bannerPreviewPaid": {
-    "message": "Betaald abonnement"
+  "bannerPreviewMessage": {
+    "message": "{link} om advertenties automatisch te verbergen."
   },
-  "bannerPreviewQuestion": {
-    "message": "Wil je dat Talon de volgende advertentie voor je verbergt?"
+  "bannerPreviewActivate": {
+    "message": "Activeer Talon Defender"
   },
-  "bannerPreviewAutomatic": {
-    "message": "Automatisch blokkeren inschakelen"
+  "bannerPreviewDismiss": {
+    "message": "Bericht sluiten"
   },
   "bannerAdHidden": {
-    "message": "Advertentie verborgen"
+    "message": "Advertentie verborgen."
   },
   "bannerPreviewHide": {
     "message": "Deze advertentie verbergen"

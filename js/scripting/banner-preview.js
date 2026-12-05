@@ -34,6 +34,7 @@
     let revision = 0;
     let enabled = false;
     let offer;
+    let offerEntry;
     let focusMarker;
     let policyTimer;
 
@@ -83,7 +84,8 @@
             (cnn ? ',.ad-slot-header__container,.ad-slot-header,.ad-slot-header__wrapper' : '');
         while (shell.parentElement?.matches(wrapper)) {
             const parent = shell.parentElement;
-            const onlySlot = [...parent.childNodes].every(node => node === shell ||
+            const onlySlot = [...parent.childNodes].every(node => node === shell || node === focusMarker ||
+                node === offer || controls.has(node) ||
                 node.nodeType === Node.COMMENT_NODE ||
                 (node.nodeType === Node.TEXT_NODE && !node.textContent.trim()) ||
                 (node.nodeType === Node.ELEMENT_NODE && node.matches('script,style,noscript,link')));
@@ -136,7 +138,8 @@
             let shell = widget;
             while (shell.parentElement) {
                 const parent = shell.parentElement;
-                const siblings = [...parent.children].filter(el => el !== shell && !el.matches('script,style,link,noscript'));
+                const siblings = [...parent.children].filter(el => el !== shell && el !== focusMarker &&
+                    el !== offer && !controls.has(el) && !el.matches('script,style,link,noscript'));
                 if (parent.matches('.trc_rbox_container,.trc_related_container,.vendor-unit.taboola-unit') ||
                     (parent.matches('div:not([class])') && parent.closest('.trc_rbox_container'))) {
                     if (siblings.length) break;
@@ -168,12 +171,40 @@
     function closeOffer() {
         offer?.remove();
         offer = undefined;
+        offerEntry = undefined;
     }
-    function showOffer(fromKeyboard) {
+    function hiddenBoundary(entry) {
+        let target = entry.shell;
+        for (let outer = target.parentElement?.closest('[' + hiddenAttr + ']'); outer;
+            outer = target.parentElement?.closest('[' + hiddenAttr + ']')) target = outer;
+        return target;
+    }
+    function placeOffer() {
+        if (!offer) return;
+        if (!offerEntry.slot.isConnected || entries.get(offerEntry.slot) !== offerEntry) {
+            closeOffer();
+            return;
+        }
+        let anchor = hiddenBoundary(offerEntry);
+        // A mixed Taboola strip floats its tiles inside a clipped negative
+        // gutter. Put feedback at the edge of that strip, clear of its tiles.
+        if (offerEntry.slot.matches('.videoCube.syndicatedItem')) {
+            anchor = anchor.closest('.trc_rbox_container') || anchor.closest('.trc_rbox') || anchor;
+        }
+        if (offer.nextElementSibling !== anchor) anchor.before(offer);
+    }
+    function makeLogo() {
+        const logo = document.createElement('img');
+        logo.src = chrome.runtime.getURL('icons/icon128.png');
+        logo.alt = '';
+        return logo;
+    }
+    function showOffer(entry, fromKeyboard) {
         closeOffer();
         const { host, shadow } = makeHost('data-talon-banner-offer');
-        const question = document.createElement('span');
-        question.textContent = text('bannerPreviewQuestion');
+        const message = document.createElement('p');
+        const lead = document.createElement('strong');
+        lead.textContent = text('bannerAdHidden');
         const checkout = document.createElement('a');
         const lang = chrome.i18n.getUILanguage().toLowerCase().split('-')[0];
         const language = /^(nb|nn)$/.test(lang) ? 'no' :
@@ -181,29 +212,41 @@
         checkout.href = 'https://talondefender.com/' + language + '/checkout/';
         checkout.target = '_blank';
         checkout.rel = 'noopener noreferrer';
-        const paid = document.createElement('small');
-        paid.textContent = text('bannerPreviewPaid');
-        checkout.append(text('bannerPreviewAutomatic'), ' ', paid);
-        shadow.append(question, checkout);
-        host.popover = 'auto';
-        document.body.append(host);
-        host.showPopover();
-        if (fromKeyboard && document.activeElement === focusMarker) {
-            question.tabIndex = -1;
-            question.focus({ preventScroll: true });
-        }
-        // Escape and an outside click dismiss the browser's nonmodal popover.
-        host.addEventListener('toggle', event => {
-            if (event.newState === 'closed' && offer === host) closeOffer();
-        });
+        checkout.textContent = text('bannerPreviewActivate');
+        // The translator chooses the link's position and surrounding punctuation.
+        const [before, after] = text('bannerPreviewMessage').split('{link}');
+        message.append(lead, ' ', before, checkout, after);
+        const dismiss = document.createElement('button');
+        dismiss.type = 'button';
+        dismiss.className = 'dismiss';
+        dismiss.textContent = '×';
+        dismiss.setAttribute('aria-label', text('bannerPreviewDismiss'));
+        shadow.append(makeLogo(), message, dismiss);
         offer = host;
+        offerEntry = entry;
+        placeOffer();
+        const dismissHere = () => {
+            if (offer !== host) return;
+            const focused = document.activeElement === host;
+            closeOffer();
+            if (focused && focusMarker?.isConnected) focusMarker.focus({ preventScroll: true });
+        };
+        dismiss.addEventListener('click', dismissHere);
+        host.addEventListener('keydown', event => {
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            event.stopPropagation();
+            dismissHere();
+        });
+        if (fromKeyboard && document.activeElement === focusMarker) {
+            message.tabIndex = -1;
+            message.focus({ preventScroll: true });
+        }
     }
     function removeControl(entry) {
         if (entry.host) controls.delete(entry.host);
         entry.host?.remove();
         entry.host = undefined;
-        entry.undoPosition?.();
-        entry.undoPosition = undefined;
     }
     function belongs(slot) {
         if (identify(slot) === slot) return true;
@@ -237,20 +280,17 @@
             if (id) hiddenIds.add(id);
             updateWidgets();
             closeOffer();
-            if (restoreFocus) {
-                let target = entry.shell;
-                for (let outer = target.parentElement?.closest('[' + hiddenAttr + ']'); outer;
-                    outer = target.parentElement?.closest('[' + hiddenAttr + ']')) target = outer;
-                focusMarker?.remove();
-                focusMarker = document.createElement('span');
-                focusMarker.tabIndex = -1;
-                focusMarker.setAttribute('data-talon-hide-status', '');
-                focusMarker.textContent = text('bannerAdHidden');
-                target.before(focusMarker);
-                focusMarker.focus({ preventScroll: true });
-            }
+            focusMarker?.remove();
+            focusMarker = document.createElement('span');
+            focusMarker.tabIndex = -1;
+            focusMarker.setAttribute('data-talon-hide-status', '');
+            focusMarker.textContent = text('bannerAdHidden');
+            hiddenBoundary(entry).before(focusMarker);
+            if (restoreFocus) focusMarker.focus({ preventScroll: true });
+            const marker = focusMarker;
             const result = await chrome.runtime.sendMessage({ what: 'recordBannerManualHide' }).catch(() => null);
-            if (result?.offer && enabled && document.body) showOffer(restoreFocus);
+            if (result?.offer && enabled && marker === focusMarker && entry.slot.isConnected &&
+                entries.get(entry.slot) === entry) showOffer(entry, restoreFocus);
         } finally { entry.pending = false; }
     }
     function redraw(entry) {
@@ -258,29 +298,35 @@
         if (entry.hidden) { collapse(entry); return; }
         const r = slot.getBoundingClientRect();
         if (r.width < 36 || r.height < 24) { removeControl(entry); return; }
-        if (!entry.host || entry.host.parentElement !== slot) {
-            removeControl(entry);
+        if (!entry.host) {
             const { host, shadow } = makeHost(preview);
             const button = document.createElement('button');
             button.type = 'button';
-            const logo = document.createElement('img');
-            logo.src = chrome.runtime.getURL('icons/icon128.png');
-            logo.alt = '';
             const label = document.createElement('span');
             label.textContent = text('bannerPreviewHide');
             button.setAttribute('aria-label', label.textContent);
             button.title = label.textContent;
-            button.append(logo, label);
+            button.append(makeLogo(), label);
             shadow.append(button);
             for (const type of ['pointerdown','mousedown','pointerup','mouseup','touchstart','touchend']) {
                 button.addEventListener(type, event => event.stopPropagation(), { passive: true });
             }
-            if (getComputedStyle(slot).position === 'static') entry.undoPosition = setStyle(slot, 'position', 'relative');
             entry.host = host;
             controls.set(host, entry);
-            slot.append(host);
         }
-        entry.host.toggleAttribute('data-compact', r.width < 160 || r.height < 36);
+        // Keep the control ahead of the creative. In a multi-column layout
+        // it belongs inside the ad's own cell, never in a publisher story cell.
+        const parentStyle = getComputedStyle(slot.parentElement);
+        const slotStyle = getComputedStyle(slot);
+        const inside = slot.matches('.videoCube') || slotStyle.cssFloat !== 'none' ||
+            slotStyle.display.startsWith('inline') || ['absolute','fixed'].includes(slotStyle.position) ||
+            parentStyle.display.includes('grid') ||
+            (parentStyle.display.includes('flex') && parentStyle.flexDirection.startsWith('row'));
+        if (inside) {
+            if (slot.firstElementChild !== entry.host) slot.prepend(entry.host);
+        } else if (slot.previousElementSibling !== entry.host) {
+            slot.before(entry.host);
+        }
     }
     function forget(entry) {
         sizes.unobserve(entry.slot);
@@ -319,6 +365,7 @@
         dirty.clear();
         touched.clear();
         updateWidgets();
+        placeOffer();
     }
     const changes = new MutationObserver(records => {
         let relevant = false;
@@ -387,12 +434,13 @@
     const STYLE = `
 :host {
     all: initial !important;
-    display: block !important;
-    position: absolute !important;
-    right: 4px !important;
-    bottom: 4px !important;
-    max-width: calc(50% - 8px) !important;
-    z-index: 2147483646 !important;
+    display: flex !important;
+    position: relative !important;
+    justify-content: flex-end !important;
+    align-items: center !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+    padding: 2px 0 !important;
     pointer-events: none !important;
     color-scheme: light !important;
 }
@@ -411,28 +459,25 @@ button {
     pointer-events: auto;
     cursor: pointer;
 }
-:host([data-compact]) button { padding: 2px; min-height: 22px; }
-:host([data-compact]) button span { display: none; }
-img { width: 16px; height: 16px; }
+img { width: 20px; height: 20px; flex: none; }
 :host([data-talon-banner-offer]) {
-    position: fixed !important;
-    inset: auto 12px 12px auto !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
     margin: 0 !important;
     border: 1px solid #9fbdbb !important;
-    box-shadow: 0 2px 12px #0003 !important;
-    display: flex !important;
-    flex-wrap: wrap !important;
-    align-items: baseline !important;
-    gap: 3px 8px !important;
-    box-sizing: border-box !important;
+    gap: 8px !important;
     width: fit-content !important;
-    max-width: calc(100vw - 24px) !important;
-    padding: 6px 9px !important;
+    min-width: 0 !important;
+    padding: 6px 5px 6px 8px !important;
     border-radius: 5px !important;
     background: #edf6f5 !important;
     color: #18343b !important;
-    font: 13px/1.45 system-ui,sans-serif !important;
+    font: 14px/1.4 system-ui,sans-serif !important;
+    pointer-events: auto !important;
 }
+:host([data-talon-banner-offer]) img { width: 28px; height: 28px; }
+p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 a {
     color: #075b61;
     font-weight: 650;
@@ -440,7 +485,8 @@ a {
     text-underline-offset: 2px;
     pointer-events: auto;
 }
-small { display: inline-block; color: #41595d; font-size: 11px; font-weight: 500; }
+.dismiss { flex:none; align-self:flex-start; justify-content:center; width:28px; padding:0;
+    border:0; background:transparent; color:#29494c; font:20px/1 system-ui,sans-serif; }
 button:focus-visible, a:focus-visible {
     outline: 2px solid #fff;
     box-shadow: 0 0 0 4px #145960;

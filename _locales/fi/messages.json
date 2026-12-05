@@ -1,15 +1,15 @@
 {
-  "bannerPreviewPaid": {
-    "message": "Maksullinen tilaus"
+  "bannerPreviewMessage": {
+    "message": "Voit piilottaa mainokset automaattisesti {link}."
   },
-  "bannerPreviewQuestion": {
-    "message": "Haluatko Talonin piilottavan seuraavan mainoksen puolestasi?"
+  "bannerPreviewActivate": {
+    "message": "aktivoimalla Talon Defenderin"
   },
-  "bannerPreviewAutomatic": {
-    "message": "Ota automaattinen esto käyttöön"
+  "bannerPreviewDismiss": {
+    "message": "Sulje viesti"
   },
   "bannerAdHidden": {
-    "message": "Mainos piilotettu"
+    "message": "Mainos piilotettu."
   },
   "bannerPreviewHide": {
     "message": "Piilota tämä mainos"

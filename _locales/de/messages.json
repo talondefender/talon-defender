@@ -1,15 +1,15 @@
 {
-  "bannerPreviewPaid": {
-    "message": "Kostenpflichtig"
+  "bannerPreviewMessage": {
+    "message": "Um Anzeigen automatisch auszublenden, {link}."
   },
-  "bannerPreviewQuestion": {
-    "message": "Soll Talon die nächste Anzeige für dich ausblenden?"
+  "bannerPreviewActivate": {
+    "message": "aktiviere Talon Defender"
   },
-  "bannerPreviewAutomatic": {
-    "message": "Automatische Blockierung aktivieren"
+  "bannerPreviewDismiss": {
+    "message": "Nachricht schließen"
   },
   "bannerAdHidden": {
-    "message": "Anzeige ausgeblendet"
+    "message": "Anzeige ausgeblendet."
   },
   "bannerPreviewHide": {
     "message": "Diese Anzeige ausblenden"
