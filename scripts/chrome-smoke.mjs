@@ -185,8 +185,7 @@ async function testBannerPreview(context, control, state) {
     await open('third-publisher.test');
     await hideAd();
     await offer.waitFor();
-    const firstOffer = await waitCount(0);
-    assert(firstOffer.lastOfferMs > 0, 'missing offer cooldown');
+    await waitCount(0);
     const details = await readControl('offer');
     assert(details.controls === 2 && details.dismiss && details.inFlow && details.logo?.endsWith('/icons/icon128.png') &&
       details.copy === 'Ad hidden. To hide ads automatically, activate Talon Defender.' &&
@@ -202,22 +201,14 @@ async function testBannerPreview(context, control, state) {
       await checkout.close();
     } finally { await context.unroute(details.href); }
     await page.bringToFront();
-    for (const count of [1,2,3]) {
+    for (const count of [1,2]) {
       await open('banner-preview.test');
       await hideAd();
-      const quiet = await expectQuiet(count);
-      assert(quiet.lastOfferMs === firstOffer.lastOfferMs, 'cooldown moved after quiet hide');
+      await expectQuiet(count);
     }
-    const week = 7 * 86400000;
-    await setLocalStorage(control, {[key]:{hides:3, lastOfferMs:Date.now()-week+60000}});
-    await open('another-publisher.test');
-    await hideAd();
-    await page.waitForTimeout(300);
-    assert(!await offer.count(), 'offer reappeared before seven days');
-    await setLocalStorage(control, {[key]:{hides:3, lastOfferMs:Date.now()-week-1000}});
     await open('third-publisher.test');
     await visible.waitFor();
-    assert(!await offer.count(), 'passage of time alone displayed an offer');
+    assert(!await offer.count(), 'viewing the sixth ad displayed an offer before a hide');
     await control.evaluate(async ({id,selector}) => chrome.scripting.executeScript({target:{tabId:id}, args:[selector], func: selector => {
       const host = document.querySelector(selector);
       chrome.dom.openOrClosedShadowRoot(host).querySelector('button').focus();
@@ -247,10 +238,13 @@ async function testBannerPreview(context, control, state) {
       document.body.append(widget);
     });
     await page.locator('#sponsored-tile > ' + marker).waitFor();
-    await setLocalStorage(control, {[key]:{hides:2,lastOfferMs:0}});
+    // An older build could leave three hides pending during its cooldown.
+    await setLocalStorage(control, {[key]:{hides:3,lastOfferMs:Date.now()}});
     const tileAction = await readControl('hide', '#sponsored-tile');
     await page.mouse.click(tileAction.x, tileAction.y);
     await page.locator('[data-talon-banner-offer]:has(+ #mixed-widget)').waitFor();
+    const migrated = await waitCount(0);
+    assert(!('lastOfferMs' in migrated), 'legacy cooldown timestamp still stored');
     assert(await page.locator('#editorial-tile').isVisible(), 'inline confirmation removed an editorial tile');
     const closePoint = await control.evaluate(async id => {
       const [row] = await chrome.scripting.executeScript({target:{tabId:id},func:async () => {

@@ -1,3 +1,7 @@
+## Local preview 0.1.27 (December 5, 2026)
+
+In an expired trial, every third manual banner hide shows the inline activation message. The count carries across tabs, sites and browser restarts. Existing profiles keep their accumulated hides when they reload the preview.
+
 ## Local candidate 0.1.26 (December 5, 2026)
 
 The candidate includes the 0.1.25 filter update, automatic activation from the checkout receipt, the restricted offscreen compiler and the expired-trial banner controls. YouTube ad handling preserves paused playback and resumes acceleration on a confirmed transition to the next ad. Store publication is pending.
