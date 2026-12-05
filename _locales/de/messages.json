@@ -1,4 +1,19 @@
 {
+  "bannerPreviewPaid": {
+    "message": "Kostenpflichtig"
+  },
+  "bannerPreviewQuestion": {
+    "message": "Soll Talon die nächste Anzeige für dich ausblenden?"
+  },
+  "bannerPreviewAutomatic": {
+    "message": "Automatische Blockierung aktivieren"
+  },
+  "bannerAdHidden": {
+    "message": "Anzeige ausgeblendet"
+  },
+  "bannerPreviewHide": {
+    "message": "Diese Anzeige ausblenden"
+  },
   "filterPacksSummaryUnavailable": {
     "message": "Status der Filterpakete nicht verfügbar."
   },

@@ -1,4 +1,19 @@
 {
+  "bannerPreviewPaid": {
+    "message": "Betaald abonnement"
+  },
+  "bannerPreviewQuestion": {
+    "message": "Wil je dat Talon de volgende advertentie voor je verbergt?"
+  },
+  "bannerPreviewAutomatic": {
+    "message": "Automatisch blokkeren inschakelen"
+  },
+  "bannerAdHidden": {
+    "message": "Advertentie verborgen"
+  },
+  "bannerPreviewHide": {
+    "message": "Deze advertentie verbergen"
+  },
   "filterPacksSummaryUnavailable": {
     "message": "Status van filterpakketten niet beschikbaar."
   },

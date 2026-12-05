@@ -1,4 +1,19 @@
 {
+  "bannerPreviewPaid": {
+    "message": "Betalabonnemang"
+  },
+  "bannerPreviewQuestion": {
+    "message": "Vill du att Talon döljer nästa annons åt dig?"
+  },
+  "bannerPreviewAutomatic": {
+    "message": "Aktivera automatisk blockering"
+  },
+  "bannerAdHidden": {
+    "message": "Annonsen har dolts"
+  },
+  "bannerPreviewHide": {
+    "message": "Dölj den här annonsen"
+  },
   "filterPacksSummaryUnavailable": {
     "message": "Status för filterpaket är inte tillgänglig."
   },

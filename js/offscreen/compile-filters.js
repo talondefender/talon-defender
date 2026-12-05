@@ -237,6 +237,14 @@ export function compileFilters(listid, text, context = {}) {
 
 /******************************************************************************/
 
+// The compiler reads only bundled templates. Keep fetches on the package
+// origin even if a resource path is changed or redirected.
+async function readPackagedTemplate(path) {
+    const response = await fetch(path, { mode: 'same-origin', redirect: 'error' });
+    if ( response.ok !== true ) { throw new Error('packaged template unavailable'); }
+    return response.text();
+}
+
 export async function toMv3Data(rulesetid, compiledData) {
     const isolated = [];
     const main = [];
@@ -253,12 +261,7 @@ export async function toMv3Data(rulesetid, compiledData) {
             './scriptlet-begin.template.js',
             './scriptlet.template.js',
             './scriptlet-end.template.js',
-        ].map(path => fetch(path).then(response => {
-            if ( response.ok === false ) {
-                throw new Error('packaged scriptlet template unavailable');
-            }
-            return response.text();
-        })));
+        ].map(readPackagedTemplate));
         const result = makeScriptlets.commit(rulesetid, template, secret);
         const framework = makeScriptlets.commitFramework(begin, end, secret);
         if ( result.ISOLATED ) {
@@ -299,11 +302,11 @@ export async function toMv3Data(rulesetid, compiledData) {
                 proceduralAPI,
                 template,
             ] = await Promise.all([
-                fetch('../scripting/css-api.js').then(response => response.text()),
-                fetch('../scripting/isolated-api.js').then(response => response.text()),
-                fetch('../scripting/css-procedural-api.js').then(response => response.text()),
-                fetch('./css-compiled.template.js').then(response => response.text()),
-            ]);
+                '../scripting/css-api.js',
+                '../scripting/isolated-api.js',
+                '../scripting/css-procedural-api.js',
+                './css-compiled.template.js',
+            ].map(readPackagedTemplate));
             const code = [
                 cssAPI,
                 isolatedAPI,

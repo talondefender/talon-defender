@@ -1,4 +1,19 @@
 {
+  "bannerPreviewPaid": {
+    "message": "Maksullinen tilaus"
+  },
+  "bannerPreviewQuestion": {
+    "message": "Haluatko Talonin piilottavan seuraavan mainoksen puolestasi?"
+  },
+  "bannerPreviewAutomatic": {
+    "message": "Ota automaattinen esto käyttöön"
+  },
+  "bannerAdHidden": {
+    "message": "Mainos piilotettu"
+  },
+  "bannerPreviewHide": {
+    "message": "Piilota tämä mainos"
+  },
   "filterPacksSummaryUnavailable": {
     "message": "Suodatinpakettien tila ei ole saatavilla."
   },

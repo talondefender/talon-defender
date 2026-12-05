@@ -1,9 +1,10 @@
 {
   "version": 1,
-  "fingerprint": "3aa272703fc8b7287222dead4443505233119adb38eeb61a8c5fb8bfbbdbed01",
+  "fingerprint": "09ca2217706abed6ec8a5330d1ed4d4a988884fba7c6f27f8f3bd5dec985f4cd",
   "resources": {
     "/js/scripting/ad-shell-styles.js": "e45a9e16e76b53b9e79ae6b7ded6703d6b6129908f70c4073fd19101c4a6da7c",
     "/js/scripting/automation.js": "49512cd8445a87682389b1878b383c9333664fa086df2a71b7853fd4b87f46b6",
+    "/js/scripting/banner-preview.js": "c41ebdf1c6ebc4a3191990ee74c912a6e54c676545a8e321da29ec7c589b2de0",
     "/js/scripting/block-hints.js": "652db3a6a48be779830519a73b1f4c06c0e77552970039768436789258a75e81",
     "/js/scripting/breakage-guard.js": "a12991c25b0b2a12fa49b5a14341434189e3879ec7f02bc1a8579e3ba7bf28b1",
     "/js/scripting/cooperative-scheduler.js": "70af6fb24e90dce1a6046f66931b5985811a0738c38555c15c889dc581999c7f",
@@ -505,7 +506,7 @@
     "/js/scripting/toolbar-icon.js": "828fa02787b55ed9c9e73819e10faec8971ec9269595df059a6a8a7d86161a3a",
     "/js/scripting/unpicker.js": "4197f014c00a0819d5f7fc87edc9846525893789aa2c8efa3855b36b5ba00e02",
     "/js/scripting/youtube-ad-feedback.js": "b784b6c7f41ad5283b2de3f4c2ae643a8fc6f4951c9e7afd50727e1c1ecca0b8",
-    "/js/scripting/youtube-ad-skip.js": "4442c3d77aea43e947e0f78c8c23a764f9064c219bb183b6440461e480179b7e",
+    "/js/scripting/youtube-ad-skip.js": "29613a86b62fce0a89ccdf21f3fdcd129db910ca6194f25177642f9f944305ed",
     "/js/scripting/youtube-entitlement-observer.js": "19017e2e0b73082304d2f6e0e43d7cc6713ec60a9d8b2f170c8dc41da63669e6",
     "/js/scripting/youtube-player-guard.js": "500d09acb50113ab7363a34f0062b2fc6164a6821bfbb96269a726dc8e5d5745",
     "/rulesets/scripting/scriptlet/isolated/adguard-mobile.js": "ac79e8102943ef3d69967f5a4668b3e8f1c3a3e90bb1591cb1b1a7bfd4320d46",

@@ -1,4 +1,19 @@
 {
+  "bannerPreviewPaid": {
+    "message": "Paid plan"
+  },
+  "bannerPreviewQuestion": {
+    "message": "Want Talon to hide the next one for you?"
+  },
+  "bannerPreviewAutomatic": {
+    "message": "Turn on automatic blocking"
+  },
+  "bannerAdHidden": {
+    "message": "Ad hidden"
+  },
+  "bannerPreviewHide": {
+    "message": "Hide this ad"
+  },
   "filterPacksSummaryUnavailable": {
     "message": "Filter pack status unavailable."
   },

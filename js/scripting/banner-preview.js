@@ -1,0 +1,452 @@
+// Manual, per-slot cosmetic filtering for the expired-trial preview.
+(() => {
+    if (window !== top || chrome.extension.inIncognitoContext) return;
+    const policy = () => chrome.runtime.sendMessage({ what: 'getBannerPreviewPolicy' });
+    const text = key => chrome.i18n.getMessage(key);
+    const onSite = host => location.hostname === host || location.hostname.endsWith('.' + host);
+    const cnn = onSite('cnn.com');
+    const fox = onSite('foxnews.com') || onSite('foxweather.com');
+    const publisherSelectors = [
+        '.trc_rbox .videoCube.syndicatedItem',
+        ...(cnn ? ['.ad-slot[data-ad-label-text]'] : []),
+        ...(fox ? ['.ad-container[class*="ad-h-" i][class*="ad-w-" i]'] : []),
+    ].join(',');
+    const googleSlot = 'ins.adsbygoogle[data-ad-slot],ins.adsbygoogle[data-ad-status],div[id^="div-gpt-ad-"],div[data-google-query-id]';
+    const frames = 'iframe[id^="google_ads_iframe_"],iframe[id^="aswift_"],iframe[src*="doubleclick.net/"],iframe[src*="googlesyndication.com/"],iframe[src*="adnxs.com/"]';
+    const candidates = [publisherSelectors, googleSlot, frames].join(',');
+    const excluded = 'dialog,nav,form,video,[role="dialog"],[inert],[contenteditable="true"]';
+    const preview = 'data-talon-banner-preview';
+    const entries = new Map();
+    const controls = new WeakMap();
+    const sheet = new CSSStyleSheet();
+    const hiddenAttr = 'data-talon-banner-collapsed';
+    const layout = new CSSStyleSheet();
+    const reducedShelf = '.article-list.small-shelf:has(> article[' + hiddenAttr + ']):not(:has(> article:nth-of-type(4)))';
+    layout.replaceSync('[' + hiddenAttr + '] { display: none !important; }' +
+        '[data-talon-hide-status] { position:absolute!important; width:1px!important; height:1px!important; overflow:hidden!important; clip-path:inset(50%)!important; }' +
+        (cnn ? '.header__wrapper-outer:has(.ad-slot-header__wrapper[' + hiddenAttr + ']) { min-height: 0 !important; }' : '') +
+        // The shelf also creates a decorative grid item. Limit the remaining
+        // story tracks to two across and let them stack at narrow widths.
+        (fox ? reducedShelf + ' { grid-template-columns: repeat(auto-fit, minmax(min(100%, max(18rem, 40%)), 1fr)) !important; }' +
+            reducedShelf + ' > .ad-container { grid-column: 1 / -1 !important; }' : ''));
+    const widgetShells = new Map();
+    const hiddenIds = new Set();
+    let revision = 0;
+    let enabled = false;
+    let offer;
+    let focusMarker;
+    let policyTimer;
+
+    function isAdFrame(frame) {
+        if (frame.closest(googleSlot) && /^(?:google_ads_iframe_|aswift_)/.test(frame.id)) return true;
+        try {
+            const url = new URL(frame.getAttribute('src') || '', location.href);
+            return /^https?:$/.test(url.protocol) &&
+                /(^|\.)(doubleclick\.net|googlesyndication\.com|adnxs\.com)$/.test(url.hostname) &&
+                /^\/(?:pagead\/|gampad\/|safeframe\/|simgad\/|ttj(?:\/|$)|ifrm(?:\/|$))/.test(url.pathname);
+        } catch { return false; }
+    }
+    // A third-party frame can share a parent with an article, form or other embed.
+    // Only promote a generic wrapper if every visible-content branch is ad-owned.
+    function adOnly(node, depth = 0) {
+        if (depth > 5) return false;
+        for (const child of node.childNodes) {
+            if (child.nodeType === Node.TEXT_NODE && child.textContent.trim()) return false;
+            if (child.nodeType !== Node.ELEMENT_NODE || child.hasAttribute(preview) ||
+                child.matches('script,style,noscript,link')) continue;
+            if (child.matches('iframe') && isAdFrame(child)) continue;
+            if (child.matches('div,ins') && (child.matches(googleSlot) ||
+                child.matches('[id^="google_ads_iframe_"],[id^="aswift_"]') ||
+                child.querySelector(frames)) && adOnly(child, depth + 1)) continue;
+            return false;
+        }
+        return true;
+    }
+    function identify(node) {
+        if (!node.isConnected || node.closest(excluded)) return;
+        const publisher = node.closest(publisherSelectors);
+        if (publisher && (!cnn || !publisher.matches('.ad-slot') ||
+            publisher.querySelector('.ad[id^="ad_"]'))) return publisher;
+        if (node.matches('iframe') && !isAdFrame(node)) return;
+        let tagged = node.closest(googleSlot);
+        if (tagged && adOnly(tagged)) {
+            for (let outer = tagged.parentElement?.closest(googleSlot); outer && adOnly(outer);
+                outer = outer.parentElement?.closest(googleSlot)) tagged = outer;
+            return tagged;
+        }
+        if (node.matches('iframe') && node.parentElement?.matches('div,ins') &&
+            adOnly(node.parentElement)) return node.parentElement;
+    }
+    function reservedShell(slot) {
+        let shell = slot;
+        const wrapper = '.ad-wrapper,.ad-wrap,.ad-container,.ad-shell,.ad-slot,.advertisement,.zone__ads,.container__ads,.pre-content,.freestar-ads' +
+            (cnn ? ',.ad-slot-header__container,.ad-slot-header,.ad-slot-header__wrapper' : '');
+        while (shell.parentElement?.matches(wrapper)) {
+            const parent = shell.parentElement;
+            const onlySlot = [...parent.childNodes].every(node => node === shell ||
+                node.nodeType === Node.COMMENT_NODE ||
+                (node.nodeType === Node.TEXT_NODE && !node.textContent.trim()) ||
+                (node.nodeType === Node.ELEMENT_NODE && node.matches('script,style,noscript,link')));
+            if (!onlySlot) break;
+            shell = parent;
+        }
+        return shell;
+    }
+    function setStyle(node, prop, value) {
+        const original = node.style.getPropertyValue(prop);
+        const priority = node.style.getPropertyPriority(prop);
+        node.style.setProperty(prop, value, 'important');
+        return () => {
+            if (node.style.getPropertyValue(prop) !== value || node.style.getPropertyPriority(prop) !== 'important') return;
+            if (original) node.style.setProperty(prop, original, priority);
+            else node.style.removeProperty(prop);
+        };
+    }
+    function markShell(shell) {
+        if (!document.adoptedStyleSheets.includes(layout)) document.adoptedStyleSheets.push(layout);
+        shell.setAttribute(hiddenAttr, '');
+        const undoInline = shell.style.getPropertyPriority('display') === 'important' ?
+            setStyle(shell, 'display', 'none') : undefined;
+        return () => { shell.removeAttribute(hiddenAttr); undoInline?.(); };
+    }
+    function slotId(slot) {
+        if (slot.id.startsWith('div-gpt-ad-')) return slot.id;
+        if (cnn && slot.matches('.ad-slot')) return slot.querySelector('.ad[id^="ad_"]')?.id;
+        if (fox && slot.matches('.ad-container')) return slot.querySelector(':scope > .ad.gam[id]')?.id;
+    }
+    function collapse(entry) {
+        const shell = reservedShell(entry.slot);
+        if (entry.shell === shell) return;
+        entry.undoCollapse?.();
+        entry.shell = shell;
+        entry.undoCollapse = markShell(shell);
+    }
+    // Keep a mixed recommendation row until its remaining content has gone.
+    function updateWidgets() {
+        const widgets = new Set();
+        for (const {slot, hidden} of entries.values()) {
+            if (hidden && slot.matches('.videoCube.syndicatedItem')) {
+                const widget = slot.closest('.trc_rbox.trc-content-sponsored');
+                if (widget) widgets.add(widget);
+            }
+        }
+        const needed = new Set();
+        for (const widget of widgets) {
+            if (widget.querySelector('.videoCube:not([' + hiddenAttr + '])')) continue;
+            let shell = widget;
+            while (shell.parentElement) {
+                const parent = shell.parentElement;
+                const siblings = [...parent.children].filter(el => el !== shell && !el.matches('script,style,link,noscript'));
+                if (parent.matches('.trc_rbox_container,.trc_related_container,.vendor-unit.taboola-unit') ||
+                    (parent.matches('div:not([class])') && parent.closest('.trc_rbox_container'))) {
+                    if (siblings.length) break;
+                } else if (fox && parent.matches('.vendor') && shell.matches('.vendor-unit.taboola-unit')) {
+                    if (siblings.some(el => !el.matches('.vendor-unit.taboola-unit') || getComputedStyle(el).display !== 'none')) break;
+                } else if (!(fox && parent.matches('article') && shell.matches('.vendor') && !siblings.length)) break;
+                shell = parent;
+            }
+            needed.add(shell);
+        }
+        for (const [shell, undo] of widgetShells) {
+            if (needed.has(shell)) continue;
+            undo();
+            widgetShells.delete(shell);
+        }
+        for (const shell of needed) {
+            if (!widgetShells.has(shell)) widgetShells.set(shell, markShell(shell));
+        }
+    }
+    function makeHost(attr) {
+        const host = document.createElement('div');
+        host.setAttribute(attr, '');
+        host.setAttribute('role', 'region');
+        host.setAttribute('aria-label', 'Talon Defender');
+        const shadow = host.attachShadow({ mode: 'closed' });
+        shadow.adoptedStyleSheets = [sheet];
+        return { host, shadow };
+    }
+    function closeOffer() {
+        offer?.remove();
+        offer = undefined;
+    }
+    function showOffer(fromKeyboard) {
+        closeOffer();
+        const { host, shadow } = makeHost('data-talon-banner-offer');
+        const question = document.createElement('span');
+        question.textContent = text('bannerPreviewQuestion');
+        const checkout = document.createElement('a');
+        const lang = chrome.i18n.getUILanguage().toLowerCase().split('-')[0];
+        const language = /^(nb|nn)$/.test(lang) ? 'no' :
+            ['da','de','en','es','fi','fr','it','ja','ko','nl','no','sv'].includes(lang) ? lang : 'en';
+        checkout.href = 'https://talondefender.com/' + language + '/checkout/';
+        checkout.target = '_blank';
+        checkout.rel = 'noopener noreferrer';
+        const paid = document.createElement('small');
+        paid.textContent = text('bannerPreviewPaid');
+        checkout.append(text('bannerPreviewAutomatic'), ' ', paid);
+        shadow.append(question, checkout);
+        host.popover = 'auto';
+        document.body.append(host);
+        host.showPopover();
+        if (fromKeyboard && document.activeElement === focusMarker) {
+            question.tabIndex = -1;
+            question.focus({ preventScroll: true });
+        }
+        // Escape and an outside click dismiss the browser's nonmodal popover.
+        host.addEventListener('toggle', event => {
+            if (event.newState === 'closed' && offer === host) closeOffer();
+        });
+        offer = host;
+    }
+    function removeControl(entry) {
+        if (entry.host) controls.delete(entry.host);
+        entry.host?.remove();
+        entry.host = undefined;
+        entry.undoPosition?.();
+        entry.undoPosition = undefined;
+    }
+    function belongs(slot) {
+        if (identify(slot) === slot) return true;
+        return [...slot.children].some(child => child.matches(frames) && identify(child) === slot);
+    }
+    // Some sponsored widgets consume clicks in the capture phase. Act only
+    // when the event targets a live, extension-created closed shadow host.
+    function activateControl(event) {
+        const entry = controls.get(event.target);
+        if (!entry || !event.isTrusted) return;
+        const keyboard = event.type !== 'click';
+        if (keyboard && event.key !== 'Enter' && event.key !== ' ') return;
+        if (!keyboard && event.button !== 0) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!keyboard || (!event.repeat && (event.key === 'Enter' ? event.type === 'keydown' : event.type === 'keyup'))) {
+            void hide(entry, keyboard || event.detail === 0);
+        }
+    }
+    async function hide(entry, fromKeyboard) {
+        if (entry.pending || entry.hidden) return;
+        entry.pending = true;
+        try {
+            const answer = await policy().catch(() => null);
+            if (!enabled || !answer?.enabled || entries.get(entry.slot) !== entry || !belongs(entry.slot)) return;
+            const restoreFocus = fromKeyboard && document.activeElement === entry.host;
+            entry.hidden = true;
+            removeControl(entry);
+            collapse(entry);
+            const id = slotId(entry.slot);
+            if (id) hiddenIds.add(id);
+            updateWidgets();
+            closeOffer();
+            if (restoreFocus) {
+                let target = entry.shell;
+                for (let outer = target.parentElement?.closest('[' + hiddenAttr + ']'); outer;
+                    outer = target.parentElement?.closest('[' + hiddenAttr + ']')) target = outer;
+                focusMarker?.remove();
+                focusMarker = document.createElement('span');
+                focusMarker.tabIndex = -1;
+                focusMarker.setAttribute('data-talon-hide-status', '');
+                focusMarker.textContent = text('bannerAdHidden');
+                target.before(focusMarker);
+                focusMarker.focus({ preventScroll: true });
+            }
+            const result = await chrome.runtime.sendMessage({ what: 'recordBannerManualHide' }).catch(() => null);
+            if (result?.offer && enabled && document.body) showOffer(restoreFocus);
+        } finally { entry.pending = false; }
+    }
+    function redraw(entry) {
+        const { slot } = entry;
+        if (entry.hidden) { collapse(entry); return; }
+        const r = slot.getBoundingClientRect();
+        if (r.width < 36 || r.height < 24) { removeControl(entry); return; }
+        if (!entry.host || entry.host.parentElement !== slot) {
+            removeControl(entry);
+            const { host, shadow } = makeHost(preview);
+            const button = document.createElement('button');
+            button.type = 'button';
+            const logo = document.createElement('img');
+            logo.src = chrome.runtime.getURL('icons/icon128.png');
+            logo.alt = '';
+            const label = document.createElement('span');
+            label.textContent = text('bannerPreviewHide');
+            button.setAttribute('aria-label', label.textContent);
+            button.title = label.textContent;
+            button.append(logo, label);
+            shadow.append(button);
+            for (const type of ['pointerdown','mousedown','pointerup','mouseup','touchstart','touchend']) {
+                button.addEventListener(type, event => event.stopPropagation(), { passive: true });
+            }
+            if (getComputedStyle(slot).position === 'static') entry.undoPosition = setStyle(slot, 'position', 'relative');
+            entry.host = host;
+            controls.set(host, entry);
+            slot.append(host);
+        }
+        entry.host.toggleAttribute('data-compact', r.width < 160 || r.height < 36);
+    }
+    function forget(entry) {
+        sizes.unobserve(entry.slot);
+        entries.delete(entry.slot);
+        removeControl(entry);
+        entry.undoCollapse?.();
+    }
+    const sizes = new ResizeObserver(changes => {
+        for (const { target } of changes) {
+            const entry = entries.get(target);
+            if (entry) redraw(entry);
+        }
+    });
+    const dirty = new Set();
+    const touched = new Set();
+    let timer;
+    function discover(root) {
+        if (root.nodeType !== Node.ELEMENT_NODE || root.hasAttribute(preview)) return;
+        if (root.matches(candidates)) dirty.add(root);
+        for (const node of root.querySelectorAll(candidates)) dirty.add(node);
+    }
+    function reconcile() {
+        timer = undefined;
+        for (const entry of entries.values()) {
+            if (!entry.slot.isConnected || !belongs(entry.slot)) forget(entry);
+            else if (entry.hidden || touched.has(entry.slot) || entry.host?.isConnected === false) redraw(entry);
+        }
+        for (const node of dirty) {
+            const slot = identify(node);
+            if (!slot || entries.has(slot)) continue;
+            const entry = { slot, hidden: hiddenIds.has(slotId(slot)) };
+            entries.set(slot, entry);
+            sizes.observe(slot);
+            redraw(entry);
+        }
+        dirty.clear();
+        touched.clear();
+        updateWidgets();
+    }
+    const changes = new MutationObserver(records => {
+        let relevant = false;
+        for (const record of records) {
+            if (record.target.closest?.('[' + preview + '],[data-talon-banner-offer]')) continue;
+            if (record.type === 'attributes') {
+                if (record.target.matches(candidates)) dirty.add(record.target);
+                if (record.attributeName === 'class' && record.target.matches('.trc_rbox')) discover(record.target);
+                relevant ||= !!record.target.closest(candidates) || entries.has(record.target);
+            } else {
+                for (const node of record.addedNodes) discover(node);
+                relevant ||= !!record.target.closest?.('[' + hiddenAttr + '],' + candidates) || record.removedNodes.length > 0;
+            }
+            const parent = record.target.closest?.(publisherSelectors + ',' + googleSlot);
+            if (parent) dirty.add(parent);
+            if (parent) touched.add(parent);
+            if (entries.has(record.target)) touched.add(record.target);
+            if (entries.has(record.target.parentElement)) touched.add(record.target.parentElement);
+        }
+        if ((relevant || dirty.size) && timer === undefined) timer = setTimeout(reconcile, 70);
+    });
+    function clearPreview() {
+        changes.disconnect();
+        sizes.disconnect();
+        clearTimeout(timer);
+        timer = undefined;
+        dirty.clear();
+        touched.clear();
+        for (const entry of entries.values()) forget(entry);
+        updateWidgets();
+        hiddenIds.clear();
+        document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== layout);
+        window.removeEventListener('resize', updateWidgets);
+        focusMarker?.remove();
+        focusMarker = undefined;
+        for (const type of ['click','keydown','keyup']) window.removeEventListener(type, activateControl, true);
+        closeOffer();
+    }
+    async function refresh() {
+        const turn = ++revision;
+        const answer = await policy().catch(() => null);
+        if (turn !== revision) return;
+        clearTimeout(policyTimer);
+        if (Number.isFinite(answer?.refreshAfterMs) && answer.refreshAfterMs > 0) {
+            policyTimer = setTimeout(refresh, Math.min(answer.refreshAfterMs, 2147483647));
+        }
+        const before = enabled;
+        enabled = answer?.enabled === true;
+        if (!enabled) { clearPreview(); return; }
+        if (before) return;
+        window.addEventListener('resize', updateWidgets);
+        for (const type of ['click','keydown','keyup']) window.addEventListener(type, activateControl, true);
+        discover(document.documentElement);
+        changes.observe(document.documentElement, { subtree: true, childList: true, attributes: true,
+            attributeFilter: ['class','id','src','data-ad-label-text','data-ad-slot','data-ad-status','data-google-query-id'] });
+        reconcile();
+    }
+    chrome.storage.onChanged.addListener((items, area) => {
+        if (area === 'managed' || 'talonEntitlement' in items || 'filteringModeDetails' in items ||
+            'talonEntitlementSync' in items) void refresh();
+    });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); });
+    window.addEventListener('pagehide', () => { ++revision; clearTimeout(policyTimer); enabled = false; clearPreview(); });
+    window.addEventListener('pageshow', event => { if (event.persisted) void refresh(); });
+
+    const STYLE = `
+:host {
+    all: initial !important;
+    display: block !important;
+    position: absolute !important;
+    right: 4px !important;
+    bottom: 4px !important;
+    max-width: calc(50% - 8px) !important;
+    z-index: 2147483646 !important;
+    pointer-events: none !important;
+    color-scheme: light !important;
+}
+button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 28px;
+    max-width: 100%;
+    padding: 3px 8px 3px 5px;
+    border: 1px solid rgba(255,255,255,.8);
+    border-radius: 6px;
+    background: rgba(15,37,45,.91);
+    color: white;
+    font: 600 12px/1.25 system-ui,sans-serif;
+    pointer-events: auto;
+    cursor: pointer;
+}
+:host([data-compact]) button { padding: 2px; min-height: 22px; }
+:host([data-compact]) button span { display: none; }
+img { width: 16px; height: 16px; }
+:host([data-talon-banner-offer]) {
+    position: fixed !important;
+    inset: auto 12px 12px auto !important;
+    margin: 0 !important;
+    border: 1px solid #9fbdbb !important;
+    box-shadow: 0 2px 12px #0003 !important;
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: baseline !important;
+    gap: 3px 8px !important;
+    box-sizing: border-box !important;
+    width: fit-content !important;
+    max-width: calc(100vw - 24px) !important;
+    padding: 6px 9px !important;
+    border-radius: 5px !important;
+    background: #edf6f5 !important;
+    color: #18343b !important;
+    font: 13px/1.45 system-ui,sans-serif !important;
+}
+a {
+    color: #075b61;
+    font-weight: 650;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    pointer-events: auto;
+}
+small { display: inline-block; color: #41595d; font-size: 11px; font-weight: 500; }
+button:focus-visible, a:focus-visible {
+    outline: 2px solid #fff;
+    box-shadow: 0 0 0 4px #145960;
+    outline-offset: 1px;
+}
+`;
+    sheet.replaceSync(STYLE);
+    void refresh();
+})();

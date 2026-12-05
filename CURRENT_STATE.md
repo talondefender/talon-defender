@@ -1,3 +1,7 @@
+## Local candidate 0.1.26 (December 5, 2026)
+
+The candidate includes the 0.1.25 filter update, automatic activation from the checkout receipt, the restricted offscreen compiler and the expired-trial banner controls. YouTube ad handling preserves paused playback and resumes acceleration on a confirmed transition to the next ad. Store publication is pending.
+
 ## Local candidate 0.1.25 (November 30, 2026)
 
 The package incorporates the 50 bundled upstream filter lists from uBO Lite Chromium `2026.1127.1828` (commit `ecd9790e0e74f0084734f632e10b668569270b04`). Forty-three lists have updated assets. It also includes the matching shared scriptlets, path-aware custom scriptlet compiler and Freestar redirect used by the optional overlay list. Affected open tabs can request a refresh while retaining unsaved work. Chromium 122 through 127 skips dynamic regex rules that depend on response headers.

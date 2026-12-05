@@ -1,4 +1,19 @@
 {
+  "bannerPreviewPaid": {
+    "message": "有料プラン"
+  },
+  "bannerPreviewQuestion": {
+    "message": "次の広告は Talon に自動で非表示にしてもらいますか？"
+  },
+  "bannerPreviewAutomatic": {
+    "message": "自動ブロックを有効にする"
+  },
+  "bannerAdHidden": {
+    "message": "広告を非表示にしました"
+  },
+  "bannerPreviewHide": {
+    "message": "この広告を非表示にする"
+  },
   "filterPacksSummaryUnavailable": {
     "message": "フィルターパックの状態を取得できません。"
   },

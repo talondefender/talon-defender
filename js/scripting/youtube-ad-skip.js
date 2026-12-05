@@ -10,8 +10,74 @@ if ( global.TalonYoutubeAdSkipController ) {
     return;
 }
 
+// BEGIN shared YouTube playback decisions
+function createTalonPlaybackDecisions() {
+    const adRate = 16;
+
+    function visible(node, styleOf) {
+        if (!node || node.isConnected === false) return false;
+        const rects = node.getClientRects?.();
+        if (rects && !Array.from(rects).some(rect => rect.width > 0 && rect.height > 0)) return false;
+        if (node.checkVisibility && !node.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) return false;
+        for (let parent = node; parent; parent = parent.parentElement) {
+            if (parent.hidden || parent.inert || parent.getAttribute?.('aria-hidden') === 'true') return false;
+            // checkVisibility includes ancestor opacity. On older engines or test DOMs, walk styles.
+            if (!node.checkVisibility) {
+                const style = styleOf(parent);
+                if (style && (style.display === 'none' || style.visibility === 'hidden' ||
+                    style.visibility === 'collapse' || style.opacity === '0')) return false;
+            }
+        }
+        return true;
+    }
+
+    function owner(candidates, isVisible) {
+        const shown = candidates.filter(video => !video.ended && isVisible(video));
+        const main = shown.filter(video => video.matches('.html5-main-video'));
+        const pool = main.length ? main : shown;
+        if (pool.length === 1) return pool[0];
+        const playing = pool.filter(video => !video.paused);
+        return playing.length === 1 ? playing[0] : null;
+    }
+
+    function preferences(video, saved) {
+        if (!saved) return {rate: video.playbackRate, muted: video.muted};
+        if (video.playbackRate !== adRate) saved.rate = video.playbackRate;
+        if (!video.muted) saved.muted = false;
+        return saved;
+    }
+
+    function restore(video, saved) {
+        // Restore only values Talon still owns. A changed rate or mute setting can belong to the viewer.
+        try { if (video.playbackRate === adRate) video.playbackRate = saved.rate; } catch {}
+        try { if (video.muted) video.muted = saved.muted; } catch {}
+    }
+
+    function ordinal(text) {
+        const match = text.match(/\b(\d{1,2})\s*(?:of|\/|sur|de|von)\s*(\d{1,2})\b/i);
+        if (!match || +match[1] < 1 || +match[1] > +match[2]) return null;
+        return {index: +match[1], total: +match[2]};
+    }
+
+    function boundary(previous, video) {
+        return previous.boundary || previous.video !== video || previous.src !== video.currentSrc ||
+            video.currentTime + 0.5 < previous.lastPosition;
+    }
+
+    function nextPodSignal(previous, position, video) {
+        if (!video || video.ended || video.readyState < 2 || !boundary(previous, video)) return false;
+        if ((position.knownBadge || position.sponsored) && position.index > (previous.index || 1) &&
+            (!previous.total || position.total === previous.total)) return true;
+        return previous.seconds != null && position.seconds != null && position.seconds > previous.seconds + 1;
+    }
+
+    return {adRate, visible, owner, preferences, restore, ordinal, boundary, nextPodSignal};
+}
+// END shared YouTube playback decisions
+
+const playback = createTalonPlaybackDecisions();
 const SUBSYSTEM_ID = 'youtubeAdSkip';
-const AD_PLAYBACK_RATE = 16;
+const AD_PLAYBACK_RATE = playback.adRate;
 const CHECK_INTERVAL_MS = 500;
 const HIDDEN_CHECK_INTERVAL_MS = 1500;
 const MUTATION_TICK_DELAY_MS = 750;
@@ -30,7 +96,6 @@ const AD_STATE_SELECTOR = [
 
 const AD_INDICATOR_SELECTOR = [
     '.ytp-ad-badge',
-    '.ytp-ad-module',
     '.ytp-ad-skip-button',
     '.ytp-ad-skip-button-modern',
     '.ytp-ad-skip-button-container',
@@ -124,6 +189,7 @@ const createController = env => {
     let noticeScanPending = false;
     let lastSkipClickAt = 0;
     let skipTransitionUntil = 0;
+    let skipSource;
     let skipActivationCount = 0;
 
     const markState = value => {
@@ -198,17 +264,10 @@ const createController = env => {
         try {
             if ( element.disabled === true || element.hidden === true ) { return false; }
             if ( element.getAttribute?.('aria-disabled') === 'true' ) { return false; }
-            const style = win.getComputedStyle?.(element);
-            if ( style && (style.display === 'none' ||
-                style.visibility === 'hidden' ||
-                Number(style.opacity) === 0) ) {
-                return false;
-            }
-            const rects = element.getClientRects?.();
-            if ( rects && rects.length === 0 ) { return false; }
+            return playback.visible(element, node => win.getComputedStyle?.(node));
         } catch {
+            return false;
         }
-        return true;
     };
 
     const skipControlLooksLikeAdSkip = element => {
@@ -339,10 +398,16 @@ const createController = env => {
             if ( elementIsActionable(button) === false ) { continue; }
             // YouTube can start switching media inside its native click handler,
             // before its ad classes disappear. Hand it the user's media state.
+            const player = button.closest?.(PLAYER_SELECTOR);
+            const video = player && ownedVideo(player);
+            const position = video && playerPodPosition(player);
+            const source = position?.index || position?.seconds != null
+                ? {player, video, src: video.currentSrc, lastPosition: video.currentTime, ...position} : null;
             restoreVideos();
             if ( dispatchSkipActivationEvents(button) ) {
                 lastSkipClickAt = now;
                 skipTransitionUntil = now + SKIP_CLICK_COOLDOWN_MS;
+                skipSource = source;
                 return true;
             }
         }
@@ -483,25 +548,9 @@ const createController = env => {
         }
     };
 
-    const saveVideoState = video => {
-        if ( !video ) { return; }
-        const saved = videoStates.get(video);
-        if ( saved ) {
-            if ( video.muted !== true ) { saved.muted = video.muted === true; }
-            if ( video.playbackRate !== AD_PLAYBACK_RATE ) {
-                saved.playbackRate = Number(video.playbackRate) || 1;
-            }
-            return;
-        }
-        videoStates.set(video, {
-            muted: video.muted === true,
-            playbackRate: Number(video.playbackRate) || 1,
-        });
-    };
-
     const handleAdVideo = video => {
         if ( !video ) { return; }
-        saveVideoState(video);
+        videoStates.set(video, playback.preferences(video, videoStates.get(video)));
         try {
             video.muted = true;
         } catch {
@@ -512,29 +561,44 @@ const createController = env => {
             }
         } catch {
         }
-        try {
-            if ( video.paused === true && typeof video.play === 'function' ) {
-                video.play().catch?.(() => {});
-            }
-        } catch {
-        }
     };
 
     const restoreVideo = video => {
         const saved = videoStates.get(video);
         if ( !saved ) { return; }
-        try {
-            if ( video.muted === true ) { video.muted = saved.muted; }
-        } catch {
-        }
-        try {
-            if ( video.playbackRate === AD_PLAYBACK_RATE ) { video.playbackRate = saved.playbackRate; }
-        } catch {
-        }
+        playback.restore(video, saved);
         videoStates.delete(video);
     };
 
-    const videos = () => queryAll('video');
+    const ownedVideo = player => playback.owner(
+        Array.from(player.querySelectorAll('video')).filter(video => video.closest(PLAYER_SELECTOR) === player),
+        elementIsActionable
+    );
+    const playerPodPosition = player => {
+        const scoped = selector => Array.from(player.querySelectorAll(selector)).filter(node =>
+            node.closest(PLAYER_SELECTOR) === player && elementIsActionable(node)
+        );
+        const labels = scoped('.ytp-ad-badge,.ytp-ad-text,.ytp-ad-pod-position,.ytp-ad-simple-ad-badge');
+        const position = labels.map(label => playback.ordinal(label.getAttribute('aria-label') || label.textContent || ''))
+            .find(Boolean);
+        const clock = scoped('.ytp-ad-duration-remaining,.ytp-ad-duration-remaining-text')[0];
+        const time = clock?.textContent?.trim().match(/^(\d{1,2}):(\d{2})$/);
+        return {...position, knownBadge: !!position, seconds: time ? +time[1] * 60 + +time[2] : null};
+    };
+
+    const adPlayerVideos = () => {
+        const players = new Set(queryAll(AD_STATE_SELECTOR));
+        for ( const marker of [...queryAll(AD_INDICATOR_SELECTOR), ...skipButtonCandidates()] ) {
+            const owner = marker.closest?.(PLAYER_SELECTOR);
+            if ( owner && elementIsActionable(marker) ) { players.add(owner); }
+        }
+        const videos = new Set();
+        for ( const player of players ) {
+            const active = ownedVideo(player);
+            if ( active ) { videos.add(active); }
+        }
+        return videos;
+    };
 
     const restoreVideos = () => {
         for ( const video of videoStates.keys() ) {
@@ -577,6 +641,11 @@ const createController = env => {
         // A native Skip click can synchronously return to the video. Do not
         // speed up that content or leave feedback visible until the next tick.
         if ( skipClicked ) { adShowing = isAdShowing(); }
+        if (adShowing && skipSource && now < skipTransitionUntil &&
+            playback.nextPodSignal(skipSource, playerPodPosition(skipSource.player), ownedVideo(skipSource.player))) {
+            skipTransitionUntil = 0;
+        }
+        if (!adShowing || !skipTransitionUntil) skipSource = null;
         if ( adShowing && now < skipTransitionUntil ) {
             // Do not reapply 16x/mute/play while native Skip is settling. If the
             // click did nothing, ordinary bounded ad handling resumes afterward.
@@ -587,11 +656,14 @@ const createController = env => {
             return true;
         }
         if ( adShowing ) {
-            const adVideos = videos();
+            const adVideos = adPlayerVideos();
+            for ( const video of videoStates.keys() ) {
+                if ( !adVideos.has(video) ) { restoreVideo(video); }
+            }
             for ( const video of adVideos ) {
                 handleAdVideo(video);
             }
-            setAdFeedbackActive(adVideos.some(video => Number(video.playbackRate) >= AD_PLAYBACK_RATE));
+            setAdFeedbackActive(Array.from(adVideos).some(video => Number(video.playbackRate) >= AD_PLAYBACK_RATE));
             lastAdState = true;
             return true;
         }
@@ -718,6 +790,7 @@ const createController = env => {
         }
         lastAdState = false;
         skipTransitionUntil = 0;
+        skipSource = null;
         markState('stopped');
     };
 

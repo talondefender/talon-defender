@@ -73,3 +73,9 @@ GitHub rule:
 - do not create a separate GitHub-only source folder
 - use `GITHUB_PUBLISHING.md` for the public push and tag workflow
 - public tests are limited to the explicit release-gate `.test.js` files only
+
+## Activation after purchase
+
+The local banner experiment gives expired users a small “Hide this ad” button on each recognized display ad, including reserved and late-loading slots. Hiding a slot collapses its dedicated layout wrapper until refresh. After three manual hides across sites, Talon can offer automatic blocking in a dismissible corner message with a localized checkout link labeled “Paid plan.” The next offer requires three more hides and at least seven days since the previous offer. The browser stores only a capped count and the last offer time locally. Private browsing, Allowed Sites, YouTube, Talon pages and active paid or trial licenses are excluded.
+
+The checkout confirmation page on the official Talon Defender site can activate a paid license in the browser where it is installed. Only a top-level HTTPS confirmation page may use the dedicated readiness and activation messages. Activation uses the existing device verification and limits, preserves an existing different key or synced entitlement, and returns only the result. The popup still supports manual key entry. Chrome and Edge package smoke tests exercise the handoff with an isolated verifier.

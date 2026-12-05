@@ -346,6 +346,11 @@ test('feedback policy authenticates the document and preserves entitlement, Allo
 test('static YouTube registration contains only top-frame presentation controllers', async () => {
   const manifest = JSON.parse(await readSource('manifest.json'));
   assert.deepEqual(manifest.content_scripts, [{
+    matches: ['*://*/*'],
+    exclude_matches: ['*://*.youtube.com/*', '*://*.youtube-nocookie.com/*', '*://*.talondefender.com/*'],
+    js: ['js/scripting/banner-preview.js'],
+    run_at: 'document_idle',
+  }, {
     matches: ['*://*.youtube.com/*', '*://*.youtube-nocookie.com/*'],
     js: ['js/scripting/youtube-ad-feedback.js', 'js/scripting/youtube-entitlement-observer.js'],
     run_at: 'document_start',

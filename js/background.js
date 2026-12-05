@@ -4405,6 +4405,30 @@ async function syncRegionalRulesetOptOutState(enabledRulesets) {
     return true;
 }
 
+// Serialize the local read/modify/write across tabs. Only successful hides call this.
+const bannerOfferKey = 'bannerManualHideOfferV1';
+const bannerOfferIntervalMs = 7 * 24 * 60 * 60 * 1000;
+let bannerHideWrites = Promise.resolve();
+function recordBannerHide() {
+    const update = bannerHideWrites.then(async () => {
+        const state = await readLocalStrict(bannerOfferKey);
+        const lastOfferMs = Number.isSafeInteger(state?.lastOfferMs) ? state.lastOfferMs : 0;
+        const previous = Number.isInteger(state?.hides) ? Math.max(0, state.hides) : 0;
+        const hides = Math.min(3, previous + 1);
+        const now = Date.now();
+        const offer = hides === 3 && now - lastOfferMs >= bannerOfferIntervalMs;
+        if (offer || previous !== hides) {
+            await browser.storage.local.set({ [bannerOfferKey]: {
+                hides: offer ? 0 : hides,
+                lastOfferMs: offer ? now : lastOfferMs,
+            } });
+        }
+        return { offer };
+    });
+    bannerHideWrites = update.catch(() => {});
+    return update;
+}
+
 const readYoutubeFeedbackPolicy = async sender => {
     const hostname = normalizeHttpHostname(sender?.url || '');
     if ( sender?.id !== runtime.id || sender?.frameId !== 0 ||
@@ -10048,6 +10072,34 @@ function onMessage(
             });
             return true;
 
+        case 'getBannerPreviewPolicy':
+        case 'recordBannerManualHide': {
+            const hostname = normalizeHttpHostname(sender?.url || '');
+            if ( !hostname || sender?.id !== runtime.id || frameId !== 0 ||
+                !documentId || tabId === false || sender.tab.incognito ||
+                /(^|\.)(?:youtube(?:-nocookie)?\.com|talondefender\.com)$/.test(hostname) ) {
+                callback({ enabled: false });
+                return true;
+            }
+            if ( !entitlementInitialized || !isStartupCoreReady() ) {
+                callback({ enabled: false, refreshAfterMs: 1000 });
+                return true;
+            }
+            Promise.all([readPopupEntitlementSnapshot(), getFilteringMode(hostname)])
+                .then(([status, level]) => {
+                    const enabled = status.status === 'expired' && level > MODE_NONE;
+                    if (enabled && what === 'recordBannerManualHide') return recordBannerHide();
+                    if ( level > MODE_NONE && ['trial', 'paid', 'grace'].includes(status.status) ) {
+                        const now = Date.now();
+                        const boundary = [status.trialEndMs, status.entitledUntilMs, status.graceUntilMs]
+                            .filter(t => Number.isFinite(t) && t > now).sort((a, b) => a - b)[0];
+                        if (boundary) return { enabled, refreshAfterMs: boundary - now + 50 };
+                    }
+                    return { enabled };
+                }).then(callback).catch(() => callback({ enabled: false }));
+            return true;
+        }
+
         case 'registerOverlaySession': {
             if (isEntitled() === false) {
                 callback({ ok: false, error: 'subscription_required' });
@@ -12439,6 +12491,40 @@ runtime.onMessage.addListener((request, sender, callback) => {
         ubolErr(`runtime.onMessage/${reason}`);
         safeCallback({ error: 'startup_failed' });
     });
+    return true;
+});
+
+// External checkout messages never enter the internal popup command dispatcher.
+runtime.onMessageExternal.addListener((request, sender, respond) => {
+    if ( sender.id || sender.frameId !== 0 ||
+        sender.origin !== 'https://talondefender.com' ||
+        !/^https:\/\/talondefender\.com\/(?:[a-z]{2}\/)?thank-you\/(?:[?#]|$)/.test(sender.url || '') ||
+        !Number.isInteger(sender.tab?.id) ) { return false; }
+    if ( request?.what === 'talonCheckoutReadyV1' ) {
+        respond({ ready: true });
+        return false;
+    }
+    if ( request?.what !== 'talonCheckoutActivateV1' ||
+        typeof request.licenseKey !== 'string' ||
+        !/^TD-[0-9A-HJKMNP-TV-Z]{4}(?:-[0-9A-HJKMNP-TV-Z]{4}){3}$/.test(request.licenseKey) ) {
+        return false;
+    }
+    const key = request.licenseKey;
+    enqueueEntitlementAction(async () => {
+        await initEntitlement();
+        const selected = await storeLicenseKey(key, { onlyIfUnlicensed: true });
+        if ( selected.licenseKey !== key ) { return { activated: false }; }
+        const previousStatus = entitlementStatus;
+        const paywallWasActive = paywallActive;
+        const result = await verifyLicense({ force: true });
+        const status = await refreshEntitlement();
+        await applyEntitlementStatusEffects(status, {
+            previousStatus, paywallWasActive, refreshOpenTabsOnEntitled: false,
+        });
+        const stored = await readEntitlement();
+        return { activated: result.ok === true && result.active === true &&
+            stored.licenseKey === key && status.status === 'paid' };
+    }).then(respond, () => respond({ activated: false }));
     return true;
 });
 

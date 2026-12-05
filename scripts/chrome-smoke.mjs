@@ -65,6 +65,255 @@ const runPackage = () => {
   }
 };
 
+async function testBannerPreview(context, control, state) {
+  const page = await context.newPage();
+  let keepForRestoration = false;
+  const marker = '[data-talon-banner-preview]';
+  const frame = '<iframe id="google_ads_iframe_fixture" srcdoc="Banner"></iframe>';
+  const markup = '<!doctype html><style>iframe{width:100%;height:90px;border:0;display:block} .slot{width:728px;max-width:100%}</style>' +
+    '<div class="slot" id="div-gpt-ad-mixed"><p>Publisher content</p>' + frame + '</div>' +
+    '<div class="slot"><iframe id="ordinary" srcdoc="Article embed"></iframe></div>' +
+    '<div class="ad-wrapper" style="min-height:110px;padding:8px"><div class="slot" id="div-gpt-ad-demo"></div></div>' +
+    '<div class="slot" id="div-gpt-ad-lazy"></div>' +
+    '<button id="later">Load banner</button>' +
+    '<script>document.addEventListener("click", e => { if (e.target.closest(".slot")) e.stopPropagation(); }, true);</script>';
+  await page.route('https://*.test/**', route => route.fulfill({ contentType: 'text/html', body: markup }));
+  const addBanner = () => page.locator('#div-gpt-ad-demo').evaluate((el, html) => { el.innerHTML = html; }, frame);
+  const open = async hostname => {
+    await page.goto('https://' + hostname + '/');
+    await page.bringToFront();
+    await addBanner();
+  };
+  try {
+    await open('banner-preview.test');
+    if (state !== 'expired') {
+      await page.waitForTimeout(800);
+      assert(await page.locator(marker).count() === 0, state + ' customer saw a banner prompt');
+      if (state === 'trial') {
+        await sendRuntimeMessage(control, { what:'setFilteringMode', hostname:'allowed-publisher.test', level:MODE_NONE });
+        assert(await sendRuntimeMessage(control, { what:'getFilteringMode', hostname:'allowed-publisher.test' }) === MODE_NONE,
+          'could not prepare Allowed Site before expiry');
+      }
+      return;
+    }
+    const visible = page.locator('#div-gpt-ad-demo ' + marker);
+    const offer = page.locator('[data-talon-banner-offer]');
+    const key = 'bannerManualHideOfferV1';
+    const frameLocator = page.locator('#div-gpt-ad-demo iframe');
+    const readControl = async (kind, slot = '#div-gpt-ad-demo') => control.evaluate(async ({id, kind, slot}) => {
+      const [row] = await chrome.scripting.executeScript({target:{tabId:id}, args:[kind, slot], func: (kind, slot) => {
+        const host = document.querySelector(kind === 'hide' ? slot + ' [data-talon-banner-preview]' : '[data-talon-banner-offer]');
+        const root = chrome.dom.openOrClosedShadowRoot(host);
+        const element = root.querySelector(kind === 'hide' ? 'button' : 'a');
+        const rect = element.getBoundingClientRect();
+        const frame = document.querySelector('#div-gpt-ad-demo iframe').getBoundingClientRect();
+        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, name: element.textContent,
+          ariaLabel: element.getAttribute('aria-label'), title: element.title,
+          href: element.href, rel: element.rel, controls: root.querySelectorAll('a,button').length,
+          paid: root.querySelector('small')?.textContent, question: root.querySelector('span')?.textContent,
+          adExposed: kind !== 'hide' || document.elementFromPoint(frame.left+frame.width/2, frame.top+frame.height/2)?.tagName === 'IFRAME' };
+      }});
+      return row.result;
+    }, { id: await getTabIdForUrl(control, page.url()), kind, slot });
+    const waitCount = hides => waitFor('durable manual hide count ' + hides, async () => {
+      const state = (await getLocalStorage(control, [key]))[key];
+      return state?.hides === hides ? state : null;
+    });
+    async function hideAd() {
+      await visible.waitFor();
+      const action = await readControl('hide');
+      assert(action.name && action.controls === 1 && !action.href && action.adExposed, 'corner control obscured the ad or exposed checkout');
+      await page.mouse.click(action.x, action.y);
+      await frameLocator.waitFor({ state:'hidden' });
+      await visible.waitFor({ state:'detached' });
+    }
+    async function expectQuiet(count) {
+      const state = await waitCount(count);
+      assert(await offer.count() === 0, 'unexpected automatic blocking offer');
+      return state;
+    }
+
+    await visible.waitFor();
+    assert(await page.locator('#div-gpt-ad-mixed ' + marker).count() === 0, 'preview covered editorial content');
+    await page.waitForTimeout(5500);
+    assert(await frameLocator.isVisible() && !await offer.count(), 'ad or offer changed without a click');
+    await page.locator('#div-gpt-ad-lazy').evaluate(el => { el.style.minHeight = '80px'; });
+    await page.locator('#div-gpt-ad-lazy ' + marker).waitFor();
+    const expectedLabel = await control.evaluate(() => chrome.i18n.getMessage('bannerPreviewHide'));
+    for (const slot of ['#div-gpt-ad-demo', '#div-gpt-ad-lazy']) {
+      const button = await readControl('hide', slot);
+      assert([button.name, button.ariaLabel, button.title].every(label => label === expectedLabel),
+        'inconsistent manual-hide label for ' + slot);
+    }
+    const below = page.locator('#later');
+    const before = (await below.boundingBox()).y;
+    await hideAd();
+    await expectQuiet(1);
+    assert(before - (await below.boundingBox()).y >= 110, 'ad wrapper still reserved space after hide');
+    await page.locator('.ad-wrapper').evaluate(wrapper => {
+      const story = document.createElement('p');
+      story.id = 'rotated-story';
+      story.textContent = 'Publisher story';
+      wrapper.append(story);
+    });
+    await page.locator('#rotated-story').waitFor({ state: 'visible' });
+    assert(await frameLocator.isHidden(), 'restoring publisher content also restored the hidden ad');
+    assert(await page.locator('#div-gpt-ad-lazy ' + marker).isVisible(), 'hiding one slot removed the other control');
+    assert(await page.locator('#ordinary').isVisible(), 'ordinary iframe was hidden');
+    await addBanner();
+    await frameLocator.waitFor({ state:'hidden' });
+    assert((await getLocalStorage(control, [key]))[key].hides === 1, 'ad rotation counted a second hide');
+    await page.locator('#div-gpt-ad-mixed p').evaluate(el => el.remove());
+    await page.locator('#div-gpt-ad-mixed ' + marker).waitFor();
+    assert(await page.locator(marker).count() === 2, 'multiple eligible slots did not get independent controls');
+    await page.reload();
+    await addBanner();
+    await visible.waitFor();
+    assert(await frameLocator.isVisible(), 'refresh did not restore the banner');
+
+    await open('allowed-publisher.test');
+    await page.waitForTimeout(650);
+    assert(!await page.locator(marker).count(), 'Allowed Site received a preview');
+    await open('another-publisher.test');
+    await hideAd();
+    await expectQuiet(2);
+    assert(await stopExtensionServiceWorker(context, control, new URL(control.url()).hostname), 'could not test persisted hides after worker restart');
+    await open('third-publisher.test');
+    await hideAd();
+    await offer.waitFor();
+    const firstOffer = await waitCount(0);
+    assert(firstOffer.lastOfferMs > 0, 'missing offer cooldown');
+    const details = await readControl('offer');
+    assert(details.controls === 1 && details.question && details.paid && details.rel.includes('noreferrer') &&
+      /^https:\/\/talondefender\.com\/[a-z]{2}\/checkout\/$/.test(details.href), 'offer copy or checkout link invalid');
+    await context.route(details.href, route => route.fulfill({contentType:'text/html', body:'<title>Checkout test</title>'}));
+    try {
+      const newTab = page.waitForEvent('popup');
+      await page.mouse.click(details.x, details.y);
+      const checkout = await newTab;
+      await checkout.waitForURL(details.href);
+      assert(await checkout.evaluate(() => document.referrer === ''), 'publisher was sent to checkout');
+      await checkout.close();
+    } finally { await context.unroute(details.href); }
+    await page.bringToFront();
+    for (const count of [1,2,3]) {
+      await open('banner-preview.test');
+      await hideAd();
+      const quiet = await expectQuiet(count);
+      assert(quiet.lastOfferMs === firstOffer.lastOfferMs, 'cooldown moved after quiet hide');
+    }
+    const week = 7 * 86400000;
+    await setLocalStorage(control, {[key]:{hides:3, lastOfferMs:Date.now()-week+60000}});
+    await open('another-publisher.test');
+    await hideAd();
+    await page.waitForTimeout(300);
+    assert(!await offer.count(), 'offer reappeared before seven days');
+    await setLocalStorage(control, {[key]:{hides:3, lastOfferMs:Date.now()-week-1000}});
+    await open('third-publisher.test');
+    await visible.waitFor();
+    assert(!await offer.count(), 'passage of time alone displayed an offer');
+    await control.evaluate(async id => chrome.scripting.executeScript({target:{tabId:id}, func: () => {
+      const host = document.querySelector('#div-gpt-ad-demo [data-talon-banner-preview]');
+      chrome.dom.openOrClosedShadowRoot(host).querySelector('button').focus();
+    }}), await getTabIdForUrl(control, page.url()));
+    await page.keyboard.press('Enter');
+    await offer.waitFor();
+    await waitCount(0);
+    await page.keyboard.press('Tab');
+    const offerLinkFocused = await control.evaluate(async id => {
+      const [row] = await chrome.scripting.executeScript({target:{tabId:id}, func: () => {
+        const host = document.querySelector('[data-talon-banner-offer]');
+        return document.activeElement === host && chrome.dom.openOrClosedShadowRoot(host).activeElement?.localName === 'a';
+      }});
+      return row.result;
+    }, await getTabIdForUrl(control, page.url()));
+    assert(offerLinkFocused, 'Tab did not reach the paid offer');
+    await page.keyboard.press('Escape');
+    await offer.waitFor({ state:'detached' });
+    assert(await page.evaluate(() => document.activeElement.hasAttribute('data-talon-hide-status')), 'Escape lost the reading position');
+    keepForRestoration = true;
+    return page;
+  } finally { if (!keepForRestoration) await page.close(); }
+}
+
+async function testCompilerPolicy(context, extensionId) {
+  const page = await context.newPage();
+  try {
+    await page.goto('chrome-extension://' + extensionId + '/js/offscreen/compile-filters.html');
+    const result = await page.evaluate(async () => {
+      const { compileFilters, toMv3Data } = await import('./compile-filters.js');
+      const filters = 'example.com##+js(set-constant, talonParityProbe, true)\nexample.com##.sponsored';
+      const compiled = await toMv3Data('sandbox', compileFilters('sandbox', filters, {
+        localSource: true, nativeCssHas: true, trustedSource: true,
+      }));
+      const violation = new Promise(resolve => {
+        document.addEventListener('securitypolicyviolation', event => {
+          if (event.effectiveDirective === 'connect-src') resolve(event.blockedURI);
+        });
+        setTimeout(() => resolve(''), 3000);
+      });
+      await fetch('https://example.invalid/compiler-policy-check').catch(() => {});
+      return { scripts: [...compiled.isolated ?? [], ...compiled.main ?? []].map(s => s.id),
+        blocked: await violation };
+    });
+    assert(result.scripts.some(id => id.endsWith('-scriptlets')), 'packaged scriptlet failed to compile');
+    assert(result.scripts.some(id => id.includes('cosmetic') || id.includes('css')), 'packaged cosmetic filter failed to compile');
+    assert(result.blocked.startsWith('https://example.invalid'), 'compiler did not enforce connect-src');
+  } finally {
+    await page.close();
+  }
+}
+
+async function testCheckoutActivation(context, extensionId) {
+  const checkout = await context.newPage();
+  const key = 'TD-1234-5678-9ABC-DEFG';
+  async function send(body) {
+    return checkout.evaluate(async ({ id, body }) => {
+      try { return await chrome.runtime.sendMessage(id, body); } catch { return null; }
+    }, { id: extensionId, body });
+  }
+  const worker = context.serviceWorkers().find(w => w.url().startsWith('chrome-extension://' + extensionId + '/'));
+  assert(worker, 'extension worker missing before checkout test');
+  // All browser network access is isolated by the smoke profile. Stub only
+  // the remote verifier; exercise the real worker, storage and message sender.
+  await worker.evaluate(() => {
+    const original = globalThis.fetch;
+    globalThis.fetch = (url, init) => {
+      if (String(url).endsWith('/v1/license/verify')) {
+        if (self.checkoutVerifierUnavailable) {
+          return Promise.resolve(new Response(null, { status: 503 }));
+        }
+        return Promise.resolve(Response.json({ active: true, plan: 'annual',
+          entitledUntil: new Date(Date.now() + 86400000).toISOString() }));
+      }
+      return original(url, init);
+    };
+  });
+  await checkout.route('https://talondefender.com/**', route => route.fulfill({
+    contentType: 'text/html', body: '<!doctype html><title>Checkout test</title>',
+  }));
+  await checkout.goto('https://talondefender.com/en/pricing/');
+  assert(!(await send({ what: 'talonCheckoutReadyV1' }))?.ready, 'unexpected external sender accepted');
+  await checkout.goto('https://talondefender.com/ja/thank-you/');
+  assert((await send({ what: 'talonCheckoutReadyV1' }))?.ready, 'checkout probe failed');
+  assert(!(await send({ what: 'getEntitlementStatus' }))?.status, 'external internal command accepted');
+  assert((await send({ what: 'talonCheckoutActivateV1', licenseKey: key }))?.activated,
+    'checkout did not receive verified activation');
+  assert((await send({ what: 'talonCheckoutActivateV1', licenseKey: key }))?.activated,
+    'reopening the checkout failed to verify the same key');
+  const paidControl = await context.newPage();
+  try {
+    await gotoControlPage(paidControl, extensionId);
+    await testBannerPreview(context, paidControl, 'paid');
+  } finally { await paidControl.close(); }
+  await worker.evaluate(() => { self.checkoutVerifierUnavailable = true; });
+  assert((await send({ what: 'talonCheckoutActivateV1', licenseKey: key }))?.activated === false,
+    'cached paid status was reported after a failed verification');
+  assert((await send({ what: 'talonCheckoutActivateV1', licenseKey: 'TD-9876-5432-1ABC-DEFG' }))?.activated === false,
+    'checkout replaced an existing key');
+  await checkout.close();
+}
+
 const findChromeExecutable = async () => {
   if (browserTarget === 'edge') {
     const edgeCandidates = [process.env.TALON_EDGE_PATH, process.env.EDGE_PATH,
@@ -1092,6 +1341,7 @@ const run = async () => {
 
     const now = Date.now();
     const deviceId = `smoke-${now}`;
+    await testBannerPreview(context, page, 'trial');
     page = await writeEntitlementState(page, {
       local: {
         trialStartMs: now - 10 * 24 * 60 * 60 * 1000,
@@ -1119,6 +1369,7 @@ const run = async () => {
         : null;
     });
     assert(paywallRules.length === 1, 'paywall allow-all rule was not installed');
+    const expiredBannerPage = await testBannerPreview(context, page, 'expired');
 
     page = await writeEntitlementState(page, {
       local: {
@@ -1139,6 +1390,10 @@ const run = async () => {
       return status;
     });
     assert(restoredStatus.status === 'trial', 'trial entitlement was not restored');
+    await expiredBannerPage.waitForFunction(() =>
+      !document.querySelector('[data-talon-banner-collapsed]') &&
+      !document.querySelector('[data-talon-banner-offer]'));
+    await expiredBannerPage.close();
 
     await waitFor('paywall allow-all removal', async () => {
       const rules = await getDynamicRules(page, [PAYWALL_DYNAMIC_RULE_ID]);
@@ -1200,6 +1455,8 @@ const run = async () => {
     );
 
     await runYouTubePolicySmoke(context, page);
+    await testCompilerPolicy(context, extensionIdFromKey);
+    await testCheckoutActivation(context, extensionIdFromKey);
     if (reportPath) {
       await fs.writeFile(reportPath, JSON.stringify({
         browser: browserTarget, version: browserVersion, expectedMajor,

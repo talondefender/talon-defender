@@ -1,4 +1,19 @@
 {
+  "bannerPreviewPaid": {
+    "message": "Betalt abonnement"
+  },
+  "bannerPreviewQuestion": {
+    "message": "Skal Talon skjule den næste annonce for dig?"
+  },
+  "bannerPreviewAutomatic": {
+    "message": "Slå automatisk blokering til"
+  },
+  "bannerAdHidden": {
+    "message": "Annoncen er skjult"
+  },
+  "bannerPreviewHide": {
+    "message": "Skjul denne annonce"
+  },
   "filterPacksSummaryUnavailable": {
     "message": "Status for filterpakker er ikke tilgængelig."
   },

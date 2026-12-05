@@ -1,4 +1,19 @@
 {
+  "bannerPreviewPaid": {
+    "message": "유료 요금제"
+  },
+  "bannerPreviewQuestion": {
+    "message": "다음 광고는 Talon이 자동으로 숨겨 드릴까요?"
+  },
+  "bannerPreviewAutomatic": {
+    "message": "자동 차단 켜기"
+  },
+  "bannerAdHidden": {
+    "message": "광고를 숨겼습니다"
+  },
+  "bannerPreviewHide": {
+    "message": "이 광고 숨기기"
+  },
   "filterPacksSummaryUnavailable": {
     "message": "필터 팩 상태를 사용할 수 없습니다."
   },

@@ -97,7 +97,7 @@ function createHarness() {
     listeners: [],
     timeoutCallbacks: [],
   };
-  const video = {
+  const video = Object.assign(createControl({ tagName: 'VIDEO', className: 'html5-main-video' }), {
     muted: false,
     playbackRate: 1,
     duration: 30,
@@ -109,7 +109,7 @@ function createHarness() {
       this.playCalls += 1;
       return Promise.resolve();
     },
-  };
+  });
   const controlOptions = {
     onFocus: () => { state.skipFocuses += 1; },
     onEvent: event => { state.skipEvents.push(event.type); },
@@ -129,6 +129,9 @@ function createHarness() {
     get: () => `html5-video-player${state.adShowing && state.playerClassShowing ? ' ad-showing' : ''}`,
   });
   playerElement.nodeType = 1;
+  playerElement.appendChild(video);
+  playerElement.appendChild(skipButton);
+  playerElement.appendChild(fallbackSkipButton);
   playerElement.appendChild(shortPlayerSkipButton);
   const interruptionToast = {
     nodeType: 1,
@@ -183,7 +186,7 @@ function createHarness() {
         ].filter(Boolean);
       }
       if (selector.includes('.ad-showing')) {
-        return state.adShowing && state.playerClassShowing ? [{ className: 'ad-showing' }] : [];
+        return state.adShowing && state.playerClassShowing ? [playerElement] : [];
       }
       if (selector === '.html5-video-player,#movie_player') {
         return [playerElement];
@@ -237,6 +240,50 @@ function createHarness() {
   context.globalThis = context;
   return { context, interruptionToast, state, video, playerElement, shortPlayerSkipButton };
 }
+
+test('Ad handling preserves paused previews and releases replaced player media', async () => {
+  const source = await readSource('js/scripting/youtube-ad-skip.js');
+  const { context, state, playerElement, video } = createHarness();
+  const preview = Object.assign(createControl({ tagName: 'VIDEO' }), {
+    paused: true, muted: false, playbackRate: 1.25, playCalls: 0,
+    play() { this.paused = false; this.playCalls++; return Promise.resolve(); },
+  });
+  const replacement = Object.assign(createControl({ tagName: 'VIDEO', className: 'html5-main-video' }), {
+    paused: false, muted: false, playbackRate: 1.75,
+  });
+  const originalQuery = context.document.querySelectorAll.bind(context.document);
+  context.document.querySelectorAll = selector => selector === 'video'
+    ? [video, replacement, preview] : originalQuery(selector);
+  state.skipShowing = false;
+  vm.runInNewContext(source, context);
+  const controller = context.__talonYoutubeAdSkipCreateController(context);
+  video.paused = true;
+  controller.tick();
+  assert.equal(video.paused, true);
+  assert.equal(video.playCalls, 0);
+  video.paused = false;
+  controller.tick();
+  assert.equal(video.playbackRate, 16);
+  video.paused = true;
+  controller.tick();
+  assert.equal(video.paused, true);
+  assert.equal(video.playCalls, 0);
+  video.hidden = true;
+  playerElement.appendChild(replacement);
+  controller.tick();
+  assert.equal(video.muted, false);
+  assert.equal(video.playbackRate, 1);
+  assert.equal(replacement.playbackRate, 16);
+  assert.equal(replacement.muted, true);
+  state.adShowing = false;
+  controller.tick();
+  assert.equal(replacement.playbackRate, 1.75);
+  assert.equal(replacement.muted, false);
+  assert.equal(preview.playbackRate, 1.25);
+  assert.equal(preview.paused, true);
+  assert.equal(preview.muted, false);
+  assert.equal(preview.playCalls, 0);
+});
 
 test('YouTube ad skip speeds ads then restores playback before native Skip without seeking', async () => {
   const source = await readSource('js/scripting/youtube-ad-skip.js');
@@ -402,6 +449,41 @@ test('An ineffective Skip gets bounded retries and cannot permanently suspend ad
   assert.equal(video.muted, true);
   controller.stop();
   assert.equal(video.playbackRate, 1);
+});
+
+test('Native Skip releases its settling interval early only for a confirmed new pod stream', async () => {
+  for (const [sourceChanged, ordinalChanged, expectedRate] of [
+    [true, true, 16], [true, false, 1.5], [false, true, 1.5],
+  ]) {
+    const source = await readSource('js/scripting/youtube-ad-skip.js');
+    const {context, state, video, playerElement} = createHarness();
+    let now = 12000;
+    context.Date = {now: () => now};
+    state.skipShowing = false;
+    Object.assign(video, {playbackRate: 1.5, currentSrc: 'https://example.com/one', readyState: 4});
+    const badge = createControl({tagName: 'SPAN', className: 'ytp-ad-badge', textContent: 'Ad 1 of 2'});
+    playerElement.appendChild(badge);
+    vm.runInNewContext(source, context);
+    const controller = context.__talonYoutubeAdSkipCreateController(context);
+    controller.tick();
+    assert.equal(video.playbackRate, 16);
+    const button = createControl({className: 'ytp-skip-ad-button', onClick() {
+      assert.equal(video.playbackRate, 1.5);
+      assert.equal(video.muted, false);
+      if (sourceChanged) video.currentSrc = 'https://example.com/two';
+      if (ordinalChanged) badge.textContent = 'Ad 2 of 2';
+      button.hidden = true;
+    }});
+    playerElement.appendChild(button);
+    state.skipCandidates = [button];
+    controller.tick();
+    now += 250;
+    controller.tick();
+    assert.equal(video.playbackRate, expectedRate);
+    controller.stop();
+    assert.equal(video.playbackRate, 1.5);
+    assert.equal(video.muted, false);
+  }
 });
 
 test('Feedback stays active through acceleration, Skip handoffs and the next ad until content returns', async () => {

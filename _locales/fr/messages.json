@@ -1,4 +1,19 @@
 {
+  "bannerPreviewPaid": {
+    "message": "Offre payante"
+  },
+  "bannerPreviewQuestion": {
+    "message": "Envie que Talon masque aussi la prochaine pub ?"
+  },
+  "bannerPreviewAutomatic": {
+    "message": "Activer le blocage automatique"
+  },
+  "bannerAdHidden": {
+    "message": "Publicité masquée"
+  },
+  "bannerPreviewHide": {
+    "message": "Masquer cette pub"
+  },
   "filterPacksSummaryUnavailable": {
     "message": "Statut des packs de filtres indisponible."
   },

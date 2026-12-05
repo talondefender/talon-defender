@@ -1,4 +1,19 @@
 {
+  "bannerPreviewPaid": {
+    "message": "Piano a pagamento"
+  },
+  "bannerPreviewQuestion": {
+    "message": "Vuoi che Talon nasconda il prossimo annuncio per te?"
+  },
+  "bannerPreviewAutomatic": {
+    "message": "Attiva il blocco automatico"
+  },
+  "bannerAdHidden": {
+    "message": "Annuncio nascosto"
+  },
+  "bannerPreviewHide": {
+    "message": "Nascondi questo annuncio"
+  },
   "filterPacksSummaryUnavailable": {
     "message": "Stato dei pacchetti di filtri non disponibile."
   },
