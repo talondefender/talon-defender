@@ -3120,6 +3120,7 @@ import {
     setInjectableRegistrationSuspended,
     waitForInjectableRegistrationIdle,
 } from './scripting-manager.js';
+import { manualBannerSelectors } from './banner-cosmetic-rules.js';
 import {
     createReloadSensitiveRegistrationState,
     diffReloadSensitiveRegistrationStates,
@@ -10081,6 +10082,11 @@ function onMessage(
                 .then(([status, level]) => {
                     const enabled = status.status === 'expired' && level > MODE_NONE;
                     if (enabled && what === 'recordBannerManualHide') return recordBannerHide();
+                    if (enabled && level >= MODE_OPTIMAL && request.includeSelectors === true) {
+                        return getRulesetDetails().then(details => manualBannerSelectors(hostname,
+                            getStoredEnabledRulesetsSnapshot().filter(id => details.get(id)?.css?.specific > 0)
+                        )).then(selectors => ({ enabled, selectors }), () => ({ enabled }));
+                    }
                     if ( level > MODE_NONE && ['trial', 'paid', 'grace'].includes(status.status) ) {
                         const now = Date.now();
                         const boundary = [status.trialEndMs, status.entitledUntilMs, status.graceUntilMs]

@@ -69,7 +69,8 @@ async function testBannerPreview(context, control, state) {
   const page = await context.newPage();
   let keepForRestoration = false;
   const marker = '[data-talon-banner-preview]';
-  const buttonHost = slot => marker + ':has(+ ' + slot + '),' + slot + ' > ' + marker;
+  const buttonHost = slot => marker + ':has(+ ' + slot + '),' + slot + ' > ' + marker +
+    ',' + marker + ':has(+ .ad-wrapper ' + slot + ')';
   const frame = '<iframe id="google_ads_iframe_fixture" srcdoc="Banner"></iframe>';
   const markup = '<!doctype html><style>iframe{width:100%;height:90px;border:0;display:block} .slot{width:728px;max-width:100%}</style>' +
     '<div class="slot" id="div-gpt-ad-mixed"><p>Publisher content</p>' + frame + '</div>' +
@@ -259,6 +260,53 @@ async function testBannerPreview(context, control, state) {
     await page.mouse.click(closePoint.x, closePoint.y);
     await offer.waitFor({state:'detached'});
     assert(await page.locator('#sponsored-tile').isHidden(), 'dismissing the confirmation restored the ad');
+    const layoutPage = await context.newPage();
+    try {
+      // This site is identified solely by its bundled cosmetic rule. Its two
+      // ad cells share a grid with a story and must remain independent.
+      await layoutPage.route('https://www.ctvnews.ca/**', route => route.fulfill({contentType:'text/html',
+        body:'<main style="display:grid;grid-template-columns:1fr 1fr"><div class="b-ads-custom" style="min-height:180px"></div>' +
+          '<article><h2>Keep this story</h2></article><div class="b-ads-custom" style="min-height:180px"></div></main>'}));
+      await layoutPage.goto('https://www.ctvnews.ca/');
+      const first = layoutPage.locator('.b-ads-custom').first();
+      await first.locator(marker).waitFor();
+      // A late creative must stay at its normal offset inside the fixed cell.
+      await first.evaluate((el, html) => {
+        const slot = document.createElement('div');
+        slot.id = 'div-gpt-ad-late';
+        slot.innerHTML = html;
+        el.append(slot);
+      }, frame);
+      assert(await first.evaluate(el => Math.abs(el.querySelector('iframe').getBoundingClientRect().top -
+        el.getBoundingClientRect().top) < 1), 'manual control displaced a creative inside a grid cell');
+      await layoutPage.keyboard.press('Tab');
+      await layoutPage.keyboard.press('Enter');
+      await first.waitFor({state:'hidden'});
+      assert(await layoutPage.locator('.b-ads-custom').last().isVisible() && await layoutPage.locator('h2').isVisible(),
+        'manual cosmetic rule hid another ad or story');
+      await layoutPage.route('https://www.cbc.ca/**', route => route.fulfill({contentType:'text/html',
+        body:'<section class="sectionContainer" style="padding-bottom:20px"><div class="sectionContainer-wrapper">' +
+          '<div class="sectionContainer-main"><div class="adContainer-fixture intercept-fixture" style="height:290px">' +
+          '<div class="ad-label-wrapper" style="position:absolute">Advertisement <button>Report</button></div>' +
+          '<div id="div-gpt-ad-test">' + frame + '</div></div></div></div></section><article>Next story</article>'}));
+      await layoutPage.goto('https://www.cbc.ca/');
+      const labelControl = layoutPage.locator('.ad-label-wrapper > ' + marker);
+      await labelControl.waitFor();
+      const section = layoutPage.locator('section');
+      assert(await section.evaluate(el => el.getBoundingClientRect().height) === 310, 'control grew the reserved ad section');
+      await layoutPage.keyboard.press('Tab');
+      await layoutPage.keyboard.press('Tab');
+      await layoutPage.keyboard.press('Enter');
+      await section.waitFor({state:'hidden'});
+      assert(await layoutPage.locator('article').isVisible(), 'hiding an ad also hid the following story');
+      await section.locator('.sectionContainer-main').evaluate(el => {
+        const story = document.createElement('h2');
+        story.textContent = 'Late story';
+        el.append(story);
+      });
+      await section.locator('h2').waitFor({state:'visible'});
+      assert(await section.locator('iframe').isHidden(), 'restoring a mixed section also restored its hidden creative');
+    } finally { await layoutPage.close(); }
     keepForRestoration = true;
     return page;
   } finally { if (!keepForRestoration) await page.close(); }

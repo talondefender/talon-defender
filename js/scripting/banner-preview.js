@@ -1,19 +1,31 @@
 // Manual, per-slot cosmetic filtering for the expired-trial preview.
 (() => {
     if (window !== top || chrome.extension.inIncognitoContext) return;
-    const policy = () => chrome.runtime.sendMessage({ what: 'getBannerPreviewPolicy' });
+    const policy = (includeSelectors = false) => chrome.runtime.sendMessage({ what: 'getBannerPreviewPolicy', includeSelectors });
     const text = key => chrome.i18n.getMessage(key);
     const onSite = host => location.hostname === host || location.hostname.endsWith('.' + host);
     const cnn = onSite('cnn.com');
     const fox = onSite('foxnews.com') || onSite('foxweather.com');
+    const cbc = onSite('cbc.ca');
+    const globalNews = onSite('globalnews.ca');
+    const guardian = onSite('theguardian.com');
+    // Display-ad containers from the bundled cosmetic rules. Leave wallpaper
+    // and native-content formats alone when matching CBC's CSS modules.
+    const cbcDisplay = '.ad-risingstar-container,div:is([class^="adContainer-"],[class*=" adContainer-"]):is(' +
+        '[class*="intercept-"],[class*="bigbox-"],[class*="risingstar-"],[class*="in-read-"],[class*="load-more-"])';
     const publisherSelectors = [
         '.trc_rbox .videoCube.syndicatedItem',
         ...(cnn ? ['.ad-slot[data-ad-label-text]'] : []),
         ...(fox ? ['.ad-container[class*="ad-h-" i][class*="ad-w-" i]'] : []),
+        ...(cbc ? [cbcDisplay] : []),
+        ...(globalNews ? ['.c-ad'] : []),
+        ...(guardian ? ['.top-fronts-banner-ad-container'] : []),
     ].join(',');
     const googleSlot = 'ins.adsbygoogle[data-ad-slot],ins.adsbygoogle[data-ad-status],div[id^="div-gpt-ad-"],div[data-google-query-id]';
     const frames = 'iframe[id^="google_ads_iframe_"],iframe[id^="aswift_"],iframe[src*="doubleclick.net/"],iframe[src*="googlesyndication.com/"],iframe[src*="adnxs.com/"]';
-    const candidates = [publisherSelectors, googleSlot, frames].join(',');
+    const baseCandidates = [publisherSelectors, googleSlot, frames].join(',');
+    let cosmeticSlots = '';
+    let candidates = baseCandidates;
     const excluded = 'dialog,nav,form,video,[role="dialog"],[inert],[contenteditable="true"]';
     const preview = 'data-talon-banner-preview';
     const entries = new Map();
@@ -49,25 +61,37 @@
     }
     // A third-party frame can share a parent with an article, form or other embed.
     // Only promote a generic wrapper if every visible-content branch is ad-owned.
-    function adOnly(node, depth = 0) {
+    function adOnly(node, depth = 0, single = false) {
         if (depth > 5) return false;
+        let branches = 0;
         for (const child of node.childNodes) {
             if (child.nodeType === Node.TEXT_NODE && child.textContent.trim()) return false;
             if (child.nodeType !== Node.ELEMENT_NODE || child.hasAttribute(preview) ||
                 child.matches('script,style,noscript,link')) continue;
+            if (single && ++branches > 1) return false;
             if (child.matches('iframe') && isAdFrame(child)) continue;
             if (child.matches('div,ins') && (child.matches(googleSlot) ||
                 child.matches('[id^="google_ads_iframe_"],[id^="aswift_"]') ||
-                child.querySelector(frames)) && adOnly(child, depth + 1)) continue;
+                child.querySelector(frames)) && adOnly(child, depth + 1, single)) continue;
             return false;
         }
         return true;
     }
     function identify(node) {
         if (!node.isConnected || node.closest(excluded)) return;
-        const publisher = node.closest(publisherSelectors);
-        if (publisher && (!cnn || !publisher.matches('.ad-slot') ||
+        const publisher = (cbc && node.closest('.ad-risingstar-container')) || node.closest(publisherSelectors);
+        if (publisher && (cbc || globalNews || guardian) && !publisher.matches('.videoCube')) {
+            const confirmed = cbc || publisher.querySelector(globalNews ? '.c-ad__unit' : '.js-ad-slot');
+            if (confirmed && !publisher.querySelector('article,nav,form,video,h1,h2,h3,h4,h5,h6,[role="heading"]')) return publisher;
+        } else if (publisher && (!cnn || !publisher.matches('.ad-slot') ||
             publisher.querySelector('.ad[id^="ad_"]'))) return publisher;
+        // A paid rule identifies a potential ad container. Require one
+        // ad-owned branch (or an empty reservation) before offering a button.
+        let paidSlot;
+        for (let box = cosmeticSlots && node.closest(cosmeticSlots); box; box = box.parentElement?.closest(cosmeticSlots)) {
+            if (box.matches('div,aside,ins,li,section') && adOnly(box, 0, true)) paidSlot = box;
+        }
+        if (paidSlot) return paidSlot;
         if (node.matches('iframe') && !isAdFrame(node)) return;
         let tagged = node.closest(googleSlot);
         if (tagged && adOnly(tagged)) {
@@ -80,17 +104,24 @@
     }
     function reservedShell(slot) {
         let shell = slot;
-        const wrapper = '.ad-wrapper,.ad-wrap,.ad-container,.ad-shell,.ad-slot,.advertisement,.zone__ads,.container__ads,.pre-content,.freestar-ads' +
-            (cnn ? ',.ad-slot-header__container,.ad-slot-header,.ad-slot-header__wrapper' : '');
-        while (shell.parentElement?.matches(wrapper)) {
-            const parent = shell.parentElement;
-            const onlySlot = [...parent.childNodes].every(node => node === shell || node === focusMarker ||
+        const wrapper = '.ad-wrapper,.ad-wrap,.ad-container,.ad-shell,.ad-slot,.ad-slot-container,.advertisement,.zone__ads,.container__ads,.pre-content,.freestar-ads' +
+            (cnn ? ',.ad-slot-header__container,.ad-slot-header,.ad-slot-header__wrapper' : '') +
+            (cbc ? ',.sectionContainer-main,.sectionContainer-wrapper,section.sectionContainer' : '') +
+            (globalNews ? ',.c-posts__ad,.l-headerAd,.l-section__widget' : '') +
+            (cosmeticSlots ? ',:is(div,aside,ins,li,section):is(' + cosmeticSlots + ')' : '');
+        let branch = slot;
+        while (branch.parentElement?.matches(wrapper + ',div:not([class]):not([id])')) {
+            const parent = branch.parentElement;
+            const onlySlot = [...parent.childNodes].every(node => node === branch || node === focusMarker ||
                 node === offer || controls.has(node) ||
                 node.nodeType === Node.COMMENT_NODE ||
                 (node.nodeType === Node.TEXT_NODE && !node.textContent.trim()) ||
-                (node.nodeType === Node.ELEMENT_NODE && node.matches('script,style,noscript,link')));
+                (node.nodeType === Node.ELEMENT_NODE && (node.matches('script,style,noscript,link') ||
+                    (node.matches('.ad-label,.advertisement-label') && !node.childElementCount &&
+                    /^(?:ad|advertisement)s?$/i.test(node.textContent.trim())))));
             if (!onlySlot) break;
-            shell = parent;
+            branch = parent;
+            if (parent.matches(wrapper)) shell = parent;
         }
         return shell;
     }
@@ -244,9 +275,15 @@
         }
     }
     function removeControl(entry) {
+        releaseControlSpace(entry);
         if (entry.host) controls.delete(entry.host);
         entry.host?.remove();
         entry.host = undefined;
+    }
+    function releaseControlSpace(entry) {
+        entry.restoreControlSpace?.();
+        entry.restoreControlSpace = undefined;
+        entry.spaceAnchor = undefined;
     }
     function belongs(slot) {
         if (identify(slot) === slot) return true;
@@ -316,16 +353,40 @@
         }
         // Keep the control ahead of the creative. In a multi-column layout
         // it belongs inside the ad's own cell, never in a publisher story cell.
-        const parentStyle = getComputedStyle(slot.parentElement);
-        const slotStyle = getComputedStyle(slot);
-        const inside = slot.matches('.videoCube') || slotStyle.cssFloat !== 'none' ||
+        const label = cbc && slot.matches(cbcDisplay) && slot.querySelector('.ad-label-wrapper');
+        entry.host.toggleAttribute('data-talon-label-control', !!label);
+        if (label) {
+            releaseControlSpace(entry);
+            entry.host.removeAttribute('data-talon-external-row');
+            if (entry.host.parentElement !== label) label.append(entry.host);
+            return;
+        }
+        const anchor = reservedShell(slot);
+        const parentStyle = getComputedStyle(anchor.parentElement);
+        const slotStyle = getComputedStyle(anchor);
+        const inside = anchor.matches('.videoCube') || slotStyle.cssFloat !== 'none' ||
             slotStyle.display.startsWith('inline') || ['absolute','fixed'].includes(slotStyle.position) ||
             parentStyle.display.includes('grid') ||
             (parentStyle.display.includes('flex') && parentStyle.flexDirection.startsWith('row'));
+        // A sibling would consume another grid/flex cell. Reserve the control's
+        // row in the cell's outer margin so a fixed-size creative keeps its
+        // original position inside the ad. Clipped widgets keep their own row.
+        const externalRow = inside && !anchor.matches('.videoCube') && r.width >= 110 &&
+            ['static','relative','sticky'].includes(slotStyle.position) && slotStyle.display !== 'inline' &&
+            slotStyle.overflowX === 'visible' && slotStyle.overflowY === 'visible' &&
+            !/(paint|strict|content)/.test(slotStyle.contain);
+        if (!externalRow || entry.spaceAnchor !== anchor) releaseControlSpace(entry);
+        entry.host.toggleAttribute('data-talon-external-row', externalRow);
+        if (externalRow && !entry.spaceAnchor) {
+            const margin = setStyle(anchor, 'margin-top', (parseFloat(slotStyle.marginTop) || 0) + 32 + 'px');
+            const position = slotStyle.position === 'static' ? setStyle(anchor, 'position', 'relative') : undefined;
+            entry.spaceAnchor = anchor;
+            entry.restoreControlSpace = () => { margin(); position?.(); };
+        }
         if (inside) {
-            if (slot.firstElementChild !== entry.host) slot.prepend(entry.host);
-        } else if (slot.previousElementSibling !== entry.host) {
-            slot.before(entry.host);
+            if (anchor.firstElementChild !== entry.host) anchor.prepend(entry.host);
+        } else if (anchor.previousElementSibling !== entry.host) {
+            anchor.before(entry.host);
         }
     }
     function forget(entry) {
@@ -381,7 +442,7 @@
             }
             const parent = record.target.closest?.(publisherSelectors + ',' + googleSlot);
             if (parent) dirty.add(parent);
-            if (parent) touched.add(parent);
+            if (parent) touched.add((cbc && parent.closest('.ad-risingstar-container')) || parent);
             if (entries.has(record.target)) touched.add(record.target);
             if (entries.has(record.target.parentElement)) touched.add(record.target.parentElement);
         }
@@ -406,7 +467,7 @@
     }
     async function refresh() {
         const turn = ++revision;
-        const answer = await policy().catch(() => null);
+        const answer = await policy(true).catch(() => null);
         if (turn !== revision) return;
         clearTimeout(policyTimer);
         if (Number.isFinite(answer?.refreshAfterMs) && answer.refreshAfterMs > 0) {
@@ -415,7 +476,14 @@
         const before = enabled;
         enabled = answer?.enabled === true;
         if (!enabled) { clearPreview(); return; }
-        if (before) return;
+        const selectors = (answer.selectors || []).join(',');
+        const selectorsChanged = cosmeticSlots !== selectors;
+        cosmeticSlots = selectors;
+        candidates = selectors ? baseCandidates + ',' + selectors : baseCandidates;
+        if (before) {
+            if (selectorsChanged) { discover(document.documentElement); reconcile(); }
+            return;
+        }
         window.addEventListener('resize', updateWidgets);
         for (const type of ['click','keydown','keyup']) window.addEventListener(type, activateControl, true);
         discover(document.documentElement);
@@ -424,7 +492,7 @@
         reconcile();
     }
     chrome.storage.onChanged.addListener((items, area) => {
-        if (area === 'managed' || 'talonEntitlement' in items || 'filteringModeDetails' in items ||
+        if (area === 'managed' || 'rulesetConfig' in items || 'talonEntitlement' in items || 'filteringModeDetails' in items ||
             'talonEntitlementSync' in items) void refresh();
     });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); });
@@ -460,6 +528,10 @@ button {
     cursor: pointer;
 }
 img { width: 20px; height: 20px; flex: none; }
+:host([data-talon-external-row]) { position:absolute !important; bottom:100% !important; inset-inline:0 !important; }
+:host([data-talon-label-control]) { display: inline-flex !important; padding: 0 !important; margin-inline-start: 6px !important; }
+:host([data-talon-label-control]) button { min-height: 20px; padding-block: 0; }
+:host([data-talon-label-control]) img { width: 16px; height: 16px; }
 :host([data-talon-banner-offer]) {
     display: flex !important;
     align-items: center !important;

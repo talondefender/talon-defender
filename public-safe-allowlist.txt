@@ -331,6 +331,7 @@ js/admin.js
 js/arglist-parser.js
 js/auto-backoff.js
 js/background.js
+js/banner-cosmetic-rules.js
 js/backup-restore.js
 js/breakage-policy.js
 js/click2load.js
