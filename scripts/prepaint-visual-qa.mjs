@@ -26,6 +26,7 @@ const buildInitScript = async () => {
   const runtimeScripts = await Promise.all([
     readRuntimeScript('js/scripting/block-hints.js'),
     readRuntimeScript('js/scripting/ad-shell-styles.js'),
+    readRuntimeScript('js/scripting/ad-reservation-selectors.js'),
     readRuntimeScript('js/scripting/post-hide-cleanup.js'),
   ]);
 

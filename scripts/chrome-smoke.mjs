@@ -285,6 +285,35 @@ async function testBannerPreview(context, control, state) {
       await first.waitFor({state:'hidden'});
       assert(await layoutPage.locator('.b-ads-custom').last().isVisible() && await layoutPage.locator('h2').isVisible(),
         'manual cosmetic rule hid another ad or story');
+      // No site-specific rules. The reservation holds the space even before
+      // the auction fills; the publisher can later remount its creative.
+      await layoutPage.route('https://layout-publisher.test/**', route => route.fulfill({contentType:'text/html',
+        body:'<main><div data-ad-unit="leader" style="min-height:220px"><div class="publisher-layout">' +
+          '<p>Advertisement</p><div class="publisher-stage"><div id="div-gpt-ad-first"></div></div></div></div>' +
+          '<article><h2>Next story</h2></article><div class="ad-wrapper" style="min-height:150px">' +
+          '<div id="div-gpt-ad-neighbor"></div></div></main>'}));
+      await layoutPage.goto('https://layout-publisher.test/');
+      const shell = layoutPage.locator('[data-ad-unit="leader"]');
+      const story = layoutPage.locator('article');
+      await layoutPage.locator(marker).first().waitFor();
+      const storyTop = await story.evaluate(el => el.getBoundingClientRect().top);
+      const countAfterHide = ((await getLocalStorage(control, [key]))[key].hides + 1) % 3;
+      await layoutPage.keyboard.press('Tab');
+      await layoutPage.keyboard.press('Enter');
+      await shell.waitFor({state:'hidden'});
+      assert(await story.evaluate(el => el.getBoundingClientRect().top) <= storyTop - 180,
+        'next story did not reclaim the ad reservation');
+      await waitCount(countAfterHide);
+      await layoutPage.locator('.publisher-stage').evaluate((el, html) => {
+        el.innerHTML = '<div id="div-gpt-ad-replaced">' + html + '</div>';
+      }, frame);
+      await layoutPage.waitForTimeout(250);
+      assert(await shell.isHidden() && await layoutPage.locator('.ad-wrapper').isVisible() &&
+        await layoutPage.locator(marker).count() === 1, 'rotated creative restored a reservation or affected a different ad');
+      assert((await getLocalStorage(control, [key]))[key]?.hides === countAfterHide, 'ad rotation counted another hide');
+      await shell.evaluate(el => el.insertAdjacentHTML('beforeend','<h2>New editorial content</h2>'));
+      await shell.locator('h2').waitFor({state:'visible'});
+      assert(await layoutPage.locator('#div-gpt-ad-replaced').isHidden(), 'ad returned when its container gained a story');
       await layoutPage.route('https://www.cbc.ca/**', route => route.fulfill({contentType:'text/html',
         body:'<section class="sectionContainer" style="padding-bottom:20px"><div class="sectionContainer-wrapper">' +
           '<div class="sectionContainer-main"><div class="adContainer-fixture intercept-fixture" style="height:290px">' +

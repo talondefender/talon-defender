@@ -1215,6 +1215,7 @@ function registerPostHideCleanup(context) {
         TALON_COOPERATIVE_SCHEDULER_PATH,
         TALON_SHADOW_DOM_HELPER_PATH,
         TALON_BLOCK_HINTS_PATH,
+        '/js/scripting/ad-reservation-selectors.js',
         '/js/scripting/post-hide-cleanup.js',
     ];
 

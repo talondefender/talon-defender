@@ -348,7 +348,7 @@ test('static YouTube registration contains only top-frame presentation controlle
   assert.deepEqual(manifest.content_scripts, [{
     matches: ['*://*/*'],
     exclude_matches: ['*://*.youtube.com/*', '*://*.youtube-nocookie.com/*', '*://*.talondefender.com/*'],
-    js: ['js/scripting/banner-preview.js'],
+    js: ['js/scripting/ad-reservation-selectors.js', 'js/scripting/banner-preview.js'],
     run_at: 'document_idle',
   }, {
     matches: ['*://*.youtube.com/*', '*://*.youtube-nocookie.com/*'],

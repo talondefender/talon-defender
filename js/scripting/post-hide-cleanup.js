@@ -416,18 +416,12 @@ const collapse = container => {
 };
 
 const CANDIDATE_SELECTORS = [
+    self.talonAdReservationSelector,
     '[data-ad]',
-    '[data-ad-unit]',
-    '[data-ad-slot]',
     '[data-ad-client]',
     '[data-advertisement]',
     'ins.adsbygoogle',
     '.adsbygoogle',
-    '.ad-slot',
-    '.ad-slot-rail__container',
-    '.container--ads',
-    '.ads',
-    '.ads__slot',
     '.ads__title',
     '.ads__close-button',
     '.freestar-ads',
@@ -445,8 +439,6 @@ const CANDIDATE_SELECTORS = [
     '[class*="native-ad" i]',
     '[id*="advert" i]',
     '[class*="advert" i]',
-    '[class*="leaderboard" i]',
-    '[class*="container--ads" i]',
     '[class*="ads__" i]',
     '[id^="ad-"]',
     '[id^="ad_"]',

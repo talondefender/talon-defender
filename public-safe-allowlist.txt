@@ -444,6 +444,7 @@ js/scripting/remote-cosmetics.js
 js/scripting/scriptlet-token-details.json
 js/scripting/youtube-ad-skip.js
 js/scripting/banner-preview.js
+js/scripting/ad-reservation-selectors.js
 js/scripting/youtube-ad-feedback.js
 js/scripting/youtube-entitlement-observer.js
 js/scripting/youtube-player-guard.js

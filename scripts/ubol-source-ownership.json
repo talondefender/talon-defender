@@ -91,6 +91,7 @@
     "js/site-key.js",
     "js/scripting/ad-shell-styles.js",
     "js/scripting/banner-preview.js",
+    "js/scripting/ad-reservation-selectors.js",
     "js/scripting/automation.js",
     "js/scripting/block-hints.js",
     "js/scripting/breakage-guard.js",

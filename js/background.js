@@ -214,6 +214,7 @@ const TOP_FRAME_LIVE_RUNTIME_REFRESH_FILES = Object.freeze([
     '/js/scripting/block-hints.js',
     '/js/scripting/native-heuristics.js',
     '/js/scripting/automation.js',
+    '/js/scripting/ad-reservation-selectors.js',
     '/js/scripting/post-hide-cleanup.js',
     '/js/scripting/ad-shell-styles.js',
 ]);
@@ -5524,6 +5525,7 @@ const topFrameLiveRuntimeFiles = (hostname, filteringLevel) => {
     }
     if ( hasActiveSubsystemBackoff(hostname, 'postHideCleanup') ) {
         suppressedFiles.add('/js/scripting/post-hide-cleanup.js');
+        suppressedFiles.add('/js/scripting/ad-reservation-selectors.js');
     }
     if ( hasActiveSubsystemBackoff(hostname, 'adShellStyles') ) {
         suppressedFiles.add('/js/scripting/ad-shell-styles.js');

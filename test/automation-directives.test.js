@@ -14,10 +14,10 @@ const nativeHeuristicsSource = await fs.readFile(
   new URL('../js/scripting/native-heuristics.js', import.meta.url),
   'utf8'
 );
-const postHideCleanupSource = await fs.readFile(
-  new URL('../js/scripting/post-hide-cleanup.js', import.meta.url),
-  'utf8'
-);
+const postHideCleanupSource = (await Promise.all(
+  ['ad-reservation-selectors.js', 'post-hide-cleanup.js'].map(file =>
+    fs.readFile(new URL('../js/scripting/' + file, import.meta.url), 'utf8'))
+)).join('\n');
 const remoteCosmeticsSource = await fs.readFile(
   new URL('../js/scripting/remote-cosmetics.js', import.meta.url),
   'utf8'

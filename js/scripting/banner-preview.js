@@ -43,6 +43,7 @@
             reducedShelf + ' > .ad-container { grid-column: 1 / -1 !important; }' : ''));
     const widgetShells = new Map();
     const hiddenIds = new Set();
+    let hiddenReservations = new WeakMap();
     let revision = 0;
     let enabled = false;
     let offer;
@@ -61,6 +62,10 @@
     }
     // A third-party frame can share a parent with an article, form or other embed.
     // Only promote a generic wrapper if every visible-content branch is ad-owned.
+    function isAdLabel(node) {
+        return node.matches('.ad-label,.advertisement-label,p,span,small') && !node.childElementCount &&
+            !node.matches('[role],[tabindex],[contenteditable],a,button') && /^(?:ad|advertisement)s?$/i.test(node.textContent.trim());
+    }
     function adOnly(node, depth = 0, single = false) {
         if (depth > 5) return false;
         let branches = 0;
@@ -68,9 +73,10 @@
             if (child.nodeType === Node.TEXT_NODE && child.textContent.trim()) return false;
             if (child.nodeType !== Node.ELEMENT_NODE || child.hasAttribute(preview) ||
                 child.matches('script,style,noscript,link')) continue;
+            if (single && isAdLabel(child)) continue;
             if (single && ++branches > 1) return false;
             if (child.matches('iframe') && isAdFrame(child)) continue;
-            if (child.matches('div,ins') && (child.matches(googleSlot) ||
+            if (child.matches('div,ins') && ((single && !child.matches('[role],[tabindex],[contenteditable]')) || child.matches(googleSlot) ||
                 child.matches('[id^="google_ads_iframe_"],[id^="aswift_"]') ||
                 child.querySelector(frames)) && adOnly(child, depth + 1, single)) continue;
             return false;
@@ -108,20 +114,24 @@
             (cnn ? ',.ad-slot-header__container,.ad-slot-header,.ad-slot-header__wrapper' : '') +
             (cbc ? ',.sectionContainer-main,.sectionContainer-wrapper,section.sectionContainer' : '') +
             (globalNews ? ',.c-posts__ad,.l-headerAd,.l-section__widget' : '') +
+            ',:is(div,aside,section,li,ins):is(' + self.talonAdReservationSelector + ')' +
             (cosmeticSlots ? ',:is(div,aside,ins,li,section):is(' + cosmeticSlots + ')' : '');
         let branch = slot;
-        while (branch.parentElement?.matches(wrapper + ',div:not([class]):not([id])')) {
-            const parent = branch.parentElement;
+        for (let parent = branch.parentElement; parent; parent = parent.parentElement) {
+            const reservation = parent.matches(wrapper);
+            // Ad platforms often put the creative and its label inside several
+            // layout divs. Only cross a named layout div within a known ad box.
+            if (!reservation && !parent.matches('div:not([class]):not([id])') &&
+                !(parent.matches('div') && parent.parentElement?.closest(wrapper))) break;
             const onlySlot = [...parent.childNodes].every(node => node === branch || node === focusMarker ||
                 node === offer || controls.has(node) ||
                 node.nodeType === Node.COMMENT_NODE ||
                 (node.nodeType === Node.TEXT_NODE && !node.textContent.trim()) ||
                 (node.nodeType === Node.ELEMENT_NODE && (node.matches('script,style,noscript,link') ||
-                    (node.matches('.ad-label,.advertisement-label') && !node.childElementCount &&
-                    /^(?:ad|advertisement)s?$/i.test(node.textContent.trim())))));
+                    isAdLabel(node))));
             if (!onlySlot) break;
             branch = parent;
-            if (parent.matches(wrapper)) shell = parent;
+            if (reservation) shell = parent;
         }
         return shell;
     }
@@ -153,6 +163,7 @@
         entry.undoCollapse?.();
         entry.shell = shell;
         entry.undoCollapse = markShell(shell);
+        hiddenReservations.set(shell, entry.slot);
     }
     // Keep a mixed recommendation row until its remaining content has gone.
     function updateWidgets() {
@@ -333,7 +344,8 @@
     function redraw(entry) {
         const { slot } = entry;
         if (entry.hidden) { collapse(entry); return; }
-        const r = slot.getBoundingClientRect();
+        const anchor = reservedShell(slot);
+        const r = anchor.getBoundingClientRect();
         if (r.width < 36 || r.height < 24) { removeControl(entry); return; }
         if (!entry.host) {
             const { host, shadow } = makeHost(preview);
@@ -353,7 +365,6 @@
         }
         // Anchor to the reservation. Publishers can insert or replace their
         // ad label and creative several times while the button is focused.
-        const anchor = reservedShell(slot);
         const parentStyle = getComputedStyle(anchor.parentElement);
         const slotStyle = getComputedStyle(anchor);
         const inside = anchor.matches('.videoCube') || slotStyle.cssFloat !== 'none' ||
@@ -410,7 +421,10 @@
         for (const node of dirty) {
             const slot = identify(node);
             if (!slot || entries.has(slot)) continue;
-            const entry = { slot, hidden: hiddenIds.has(slotId(slot)) };
+            // A publisher may remount a creative with a fresh GPT id in the
+            // very same reservation. A second, still-connected ad is independent.
+            const previous = hiddenReservations.get(reservedShell(slot));
+            const entry = { slot, hidden: hiddenIds.has(slotId(slot)) || (!!previous && !previous.isConnected) };
             entries.set(slot, entry);
             sizes.observe(slot);
             redraw(entry);
@@ -450,6 +464,7 @@
         for (const entry of entries.values()) forget(entry);
         updateWidgets();
         hiddenIds.clear();
+        hiddenReservations = new WeakMap();
         document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== layout);
         window.removeEventListener('resize', updateWidgets);
         focusMarker?.remove();
