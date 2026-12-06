@@ -190,8 +190,9 @@ async function testBannerPreview(context, control, state) {
     const details = await readControl('offer');
     assert(details.controls === 2 && details.dismiss && details.inFlow && details.logo?.endsWith('/icons/icon128.png') &&
       details.copy === 'Ad hidden. To hide ads automatically, activate Talon Defender.' &&
-      details.name === 'activate Talon Defender' && details.rel.includes('noreferrer') &&
-      /^https:\/\/talondefender\.com\/[a-z]{2}\/checkout\/$/.test(details.href), 'offer copy or checkout link invalid');
+      details.name === 'activate Talon Defender' && details.rel.includes('noreferrer'), 'offer copy or link attributes invalid');
+    assert(details.href === 'https://talondefender.com/en/checkout/?source=banner_expired_overlay',
+      'banner activation link must open localized checkout with its overlay source');
     await context.route(details.href, route => route.fulfill({contentType:'text/html', body:'<title>Checkout test</title>'}));
     try {
       const newTab = page.waitForEvent('popup');

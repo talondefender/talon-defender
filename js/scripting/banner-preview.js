@@ -240,7 +240,7 @@
         const lang = chrome.i18n.getUILanguage().toLowerCase().split('-')[0];
         const language = /^(nb|nn)$/.test(lang) ? 'no' :
             ['da','de','en','es','fi','fr','it','ja','ko','nl','no','sv'].includes(lang) ? lang : 'en';
-        checkout.href = 'https://talondefender.com/' + language + '/checkout/';
+        checkout.href = 'https://talondefender.com/' + language + '/checkout/?source=banner_expired_overlay';
         checkout.target = '_blank';
         checkout.rel = 'noopener noreferrer';
         checkout.textContent = text('bannerPreviewActivate');
