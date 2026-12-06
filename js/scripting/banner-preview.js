@@ -351,16 +351,8 @@
             entry.host = host;
             controls.set(host, entry);
         }
-        // Keep the control ahead of the creative. In a multi-column layout
-        // it belongs inside the ad's own cell, never in a publisher story cell.
-        const label = cbc && slot.matches(cbcDisplay) && slot.querySelector('.ad-label-wrapper');
-        entry.host.toggleAttribute('data-talon-label-control', !!label);
-        if (label) {
-            releaseControlSpace(entry);
-            entry.host.removeAttribute('data-talon-external-row');
-            if (entry.host.parentElement !== label) label.append(entry.host);
-            return;
-        }
+        // Anchor to the reservation. Publishers can insert or replace their
+        // ad label and creative several times while the button is focused.
         const anchor = reservedShell(slot);
         const parentStyle = getComputedStyle(anchor.parentElement);
         const slotStyle = getComputedStyle(anchor);
@@ -529,9 +521,6 @@ button {
 }
 img { width: 20px; height: 20px; flex: none; }
 :host([data-talon-external-row]) { position:absolute !important; bottom:100% !important; inset-inline:0 !important; }
-:host([data-talon-label-control]) { display: inline-flex !important; padding: 0 !important; margin-inline-start: 6px !important; }
-:host([data-talon-label-control]) button { min-height: 20px; padding-block: 0; }
-:host([data-talon-label-control]) img { width: 16px; height: 16px; }
 :host([data-talon-banner-offer]) {
     display: flex !important;
     align-items: center !important;

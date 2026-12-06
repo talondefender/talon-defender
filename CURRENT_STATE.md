@@ -1,6 +1,6 @@
 ## Local preview 0.1.27 (December 5, 2026)
 
-The December 6 revision uses enabled, site-specific cosmetic ad-container rules for manual hides in Optimal and Complete modes. CBC's header and ad-only feed sections collapse with their creatives. Placement also accounts for native labels and reserved grid cells.
+The December 6 revision uses enabled, site-specific cosmetic ad-container rules for manual hides in Optimal and Complete modes. CBC's header and ad-only feed sections collapse with their creatives. The hide button stays in its row above the ad as CBC loads or refreshes its advertisement label and creative.
 
 In an expired trial, every third manual banner hide shows the inline activation message. The count carries across tabs, sites and browser restarts. Existing profiles keep their accumulated hides when they reload the preview.
 

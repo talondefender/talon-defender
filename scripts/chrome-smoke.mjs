@@ -287,15 +287,38 @@ async function testBannerPreview(context, control, state) {
       await layoutPage.route('https://www.cbc.ca/**', route => route.fulfill({contentType:'text/html',
         body:'<section class="sectionContainer" style="padding-bottom:20px"><div class="sectionContainer-wrapper">' +
           '<div class="sectionContainer-main"><div class="adContainer-fixture intercept-fixture" style="height:290px">' +
-          '<div class="ad-label-wrapper" style="position:absolute">Advertisement <button>Report</button></div>' +
-          '<div id="div-gpt-ad-test">' + frame + '</div></div></div></div></section><article>Next story</article>'}));
+          '</div></div></div></section><article>Next story</article>'}));
       await layoutPage.goto('https://www.cbc.ca/');
-      const labelControl = layoutPage.locator('.ad-label-wrapper > ' + marker);
-      await labelControl.waitFor();
       const section = layoutPage.locator('section');
+      await layoutPage.locator(marker).waitFor();
+      await layoutPage.keyboard.press('Tab');
+      const tabId = await getTabIdForUrl(control, layoutPage.url());
+      const buttonPosition = () => control.evaluate(async id => {
+        const [row] = await chrome.scripting.executeScript({ target:{tabId:id}, func:() => {
+          const hosts = document.querySelectorAll('[data-talon-banner-preview]');
+          const host = hosts[0];
+          const button = chrome.dom.openOrClosedShadowRoot(host).querySelector('button');
+          const rect = button.getBoundingClientRect();
+          const shell = document.querySelector('section').getBoundingClientRect();
+          return [hosts.length, document.activeElement === host, rect.top - shell.top,
+            shell.right - rect.right, rect.width, rect.height];
+        }});
+        return row.result;
+      }, tabId);
+      const initial = await buttonPosition();
+      assert(initial[0] === 1 && initial[1], 'empty reservation missing keyboard-accessible hide button');
+      const labelMarkup = '<div class="ad-label-wrapper" style="position:absolute;left:50%">Advertisement <button>Report</button></div>';
+      const slot = section.locator('.adContainer-fixture');
+      await slot.evaluate((el, html) => { el.innerHTML = html; }, labelMarkup + '<div id="div-gpt-ad-test">' + frame + '</div>');
+      // Allow the content script's debounced mutation reconciliation to run.
+      await layoutPage.waitForTimeout(180);
+      assert(JSON.stringify(await buttonPosition()) === JSON.stringify(initial), 'hide button moved or lost focus when the ad filled');
+      await slot.locator('.ad-label-wrapper').evaluate(el => el.remove());
+      await layoutPage.waitForTimeout(180);
+      await slot.evaluate((el, html) => el.insertAdjacentHTML('afterbegin', html), labelMarkup);
+      await layoutPage.waitForTimeout(180);
+      assert(JSON.stringify(await buttonPosition()) === JSON.stringify(initial), 'ad label refresh moved the hide button');
       assert(await section.evaluate(el => el.getBoundingClientRect().height) === 310, 'control grew the reserved ad section');
-      await layoutPage.keyboard.press('Tab');
-      await layoutPage.keyboard.press('Tab');
       await layoutPage.keyboard.press('Enter');
       await section.waitFor({state:'hidden'});
       assert(await layoutPage.locator('article').isVisible(), 'hiding an ad also hid the following story');
