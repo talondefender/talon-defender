@@ -359,6 +359,29 @@ async function testBannerPreview(context, control, state) {
       });
       await section.locator('h2').waitFor({state:'visible'});
       assert(await section.locator('iframe').isHidden(), 'restoring a mixed section also restored its hidden creative');
+
+      await layoutPage.route('https://reserved-banner.test/**', route => route.fulfill({contentType:'text/html',
+        body:'<header><div class="masthead-banner-ad-container layout" style="min-height:295px"><aside data-ad-slot="true">' +
+          '<div id="dfp-ad-leader" style="width:0;height:0"></div></aside></div><nav>News</nav></header>' +
+          '<main><h1>Article</h1><div id="dfp-ad-mixed"><p>Keep this editorial text</p></div></main>'}));
+      await layoutPage.goto('https://reserved-banner.test/');
+      const mastheadAd = layoutPage.locator('.masthead-banner-ad-container');
+      const mastheadButton = layoutPage.locator(marker);
+      await mastheadButton.waitFor();
+      await layoutPage.locator('#dfp-ad-leader').evaluate((slot, creative) => {
+        slot.style.cssText = 'width:728px;height:110px';
+        slot.innerHTML = '<div class="ad-slot__label">Advertisement</div>' + creative;
+      }, frame);
+      await layoutPage.waitForTimeout(180);
+      assert(await mastheadButton.count() === 1, 'filled ad produced duplicate controls or targeted editorial content');
+      const nav = layoutPage.locator('nav');
+      const navBefore = await nav.evaluate(el => el.getBoundingClientRect().top);
+      await layoutPage.keyboard.press('Tab');
+      await layoutPage.keyboard.press('Enter');
+      await mastheadAd.waitFor({state:'hidden'});
+      assert(await nav.isVisible() && await nav.evaluate(el => el.getBoundingClientRect().top) <= navBefore - 250 &&
+        await layoutPage.locator('h1').isVisible() && await layoutPage.locator('#dfp-ad-mixed p').isVisible(),
+        'manual hide failed to reclaim the masthead reservation or removed neighboring content');
     } finally { await layoutPage.close(); }
     keepForRestoration = true;
     return page;

@@ -21,7 +21,8 @@
         ...(globalNews ? ['.c-ad'] : []),
         ...(guardian ? ['.top-fronts-banner-ad-container'] : []),
     ].join(',');
-    const googleSlot = 'ins.adsbygoogle[data-ad-slot],ins.adsbygoogle[data-ad-status],div[id^="div-gpt-ad-"],div[data-google-query-id]';
+    const namedGoogleSlot = 'div[id^="div-gpt-ad-"],div[id^="dfp-ad-"]';
+    const googleSlot = 'ins.adsbygoogle[data-ad-slot],ins.adsbygoogle[data-ad-status],div[data-google-query-id],' + namedGoogleSlot;
     const frames = 'iframe[id^="google_ads_iframe_"],iframe[id^="aswift_"],iframe[src*="doubleclick.net/"],iframe[src*="googlesyndication.com/"],iframe[src*="adnxs.com/"]';
     const baseCandidates = [publisherSelectors, googleSlot, frames].join(',');
     let cosmeticSlots = '';
@@ -63,7 +64,7 @@
     // A third-party frame can share a parent with an article, form or other embed.
     // Only promote a generic wrapper if every visible-content branch is ad-owned.
     function isAdLabel(node) {
-        return node.matches('.ad-label,.advertisement-label,p,span,small') && !node.childElementCount &&
+        return node.matches('.ad-label,.advertisement-label,.ad-slot__label,p,span,small') && !node.childElementCount &&
             !node.matches('[role],[tabindex],[contenteditable],a,button') && /^(?:ad|advertisement)s?$/i.test(node.textContent.trim());
     }
     function adOnly(node, depth = 0, single = false) {
@@ -73,7 +74,7 @@
             if (child.nodeType === Node.TEXT_NODE && child.textContent.trim()) return false;
             if (child.nodeType !== Node.ELEMENT_NODE || child.hasAttribute(preview) ||
                 child.matches('script,style,noscript,link')) continue;
-            if (single && isAdLabel(child)) continue;
+            if (isAdLabel(child)) continue;
             if (single && ++branches > 1) return false;
             if (child.matches('iframe') && isAdFrame(child)) continue;
             if (child.matches('div,ins') && ((single && !child.matches('[role],[tabindex],[contenteditable]')) || child.matches(googleSlot) ||
@@ -111,6 +112,7 @@
     function reservedShell(slot) {
         let shell = slot;
         const wrapper = '.ad-wrapper,.ad-wrap,.ad-container,.ad-shell,.ad-slot,.ad-slot-container,.advertisement,.zone__ads,.container__ads,.pre-content,.freestar-ads' +
+            ',div:is([class$="banner-ad-container"],[class*="banner-ad-container "])' +
             (cnn ? ',.ad-slot-header__container,.ad-slot-header,.ad-slot-header__wrapper' : '') +
             (cbc ? ',.sectionContainer-main,.sectionContainer-wrapper,section.sectionContainer' : '') +
             (globalNews ? ',.c-posts__ad,.l-headerAd,.l-section__widget' : '') +
@@ -153,7 +155,7 @@
         return () => { shell.removeAttribute(hiddenAttr); undoInline?.(); };
     }
     function slotId(slot) {
-        if (slot.id.startsWith('div-gpt-ad-')) return slot.id;
+        if (slot.matches(namedGoogleSlot)) return slot.id;
         if (cnn && slot.matches('.ad-slot')) return slot.querySelector('.ad[id^="ad_"]')?.id;
         if (fox && slot.matches('.ad-container')) return slot.querySelector(':scope > .ad.gam[id]')?.id;
     }
