@@ -2,7 +2,6 @@
 (() => {
     if (window !== top || chrome.extension.inIncognitoContext) return;
     const lifetime = new AbortController();
-    const policy = (includeSelectors = false) => send({ what: 'getBannerPreviewPolicy', includeSelectors });
     const text = key => chrome.i18n.getMessage(key);
     const onSite = host => location.hostname === host || location.hostname.endsWith('.' + host);
     const cnn = onSite('cnn.com');
@@ -48,6 +47,7 @@
     let hiddenReservations = new WeakMap();
     let revision = 0;
     let enabled = false;
+    let pendingEligibility;
     let offer;
     let offerEntry;
     let focusMarker;
@@ -354,32 +354,35 @@
         }
     }
     async function hide(entry, fromKeyboard) {
-        if (entry.pending || entry.hidden) return;
-        entry.pending = true;
-        try {
-            const answer = await policy();
-            if (!hasContext()) return;
-            if (!enabled || !answer?.enabled || entries.get(entry.slot) !== entry || !belongs(entry.slot)) return;
-            const restoreFocus = fromKeyboard && document.activeElement === entry.host;
-            entry.hidden = true;
-            removeControl(entry);
-            collapse(entry);
-            const id = slotId(entry.slot);
-            if (id) hiddenIds.add(id);
-            updateWidgets();
-            closeOffer();
-            focusMarker?.remove();
-            focusMarker = document.createElement('span');
-            focusMarker.tabIndex = -1;
-            focusMarker.setAttribute('data-talon-hide-status', '');
-            focusMarker.textContent = text('bannerAdHidden');
-            hiddenBoundary(entry).before(focusMarker);
-            if (restoreFocus) focusMarker.focus({ preventScroll: true });
-            const marker = focusMarker;
-            const result = await send({ what: 'recordBannerManualHide' });
-            if (result?.offer && hasContext() && enabled && marker === focusMarker && entry.slot.isConnected &&
-                entries.get(entry.slot) === entry) showOffer(entry, restoreFocus);
-        } finally { entry.pending = false; }
+        // The displayed control already has a policy decision. Only a change to
+        // its eligibility needs to delay a click while the new decision arrives.
+        while (pendingEligibility) await pendingEligibility;
+        if (!hasContext() || !enabled || entry.hidden || entries.get(entry.slot) !== entry || !belongs(entry.slot)) return;
+        const restoreFocus = fromKeyboard && document.activeElement === entry.host;
+        entry.hidden = true;
+        removeControl(entry);
+        collapse(entry);
+        const id = slotId(entry.slot);
+        if (id) hiddenIds.add(id);
+        updateWidgets();
+        closeOffer();
+        focusMarker?.remove();
+        focusMarker = document.createElement('span');
+        focusMarker.tabIndex = -1;
+        focusMarker.setAttribute('data-talon-hide-status', '');
+        focusMarker.textContent = text('bannerAdHidden');
+        hiddenBoundary(entry).before(focusMarker);
+        if (restoreFocus) focusMarker.focus({ preventScroll: true });
+        const marker = focusMarker;
+        const result = await send({ what: 'recordBannerManualHide' });
+        if (result?.enabled === false && enabled && hasContext()) {
+            void refresh(true);
+            return;
+        }
+        if (!result?.offer) return;
+        while (pendingEligibility) await pendingEligibility;
+        if (hasContext() && enabled && marker === focusMarker && entry.slot.isConnected &&
+            entries.get(entry.slot) === entry) showOffer(entry, restoreFocus);
     }
     function redraw(entry) {
         const { slot } = entry;
@@ -514,9 +517,12 @@
         for (const type of ['click','keydown','keyup']) window.removeEventListener(type, activateControl, true);
         closeOffer();
     }
-    async function refresh() {
+    async function refresh(eligibilityChanged = false) {
         const turn = ++revision;
-        const answer = await policy(true);
+        const request = send({ what: 'getBannerPreviewPolicy', includeSelectors: true });
+        if (eligibilityChanged || pendingEligibility) pendingEligibility = request;
+        const answer = await request;
+        if (pendingEligibility === request) pendingEligibility = undefined;
         if (turn !== revision || !hasContext()) return;
         clearTimeout(policyTimer);
         if (Number.isFinite(answer?.refreshAfterMs) && answer.refreshAfterMs > 0) {
@@ -541,8 +547,9 @@
         reconcile();
     }
     chrome.storage.onChanged.addListener((items, area) => {
-        if (area === 'managed' || 'rulesetConfig' in items || 'talonEntitlement' in items || 'filteringModeDetails' in items ||
-            'talonEntitlementSync' in items) void refresh();
+        const eligibilityChanged = area === 'managed' || 'talonEntitlement' in items ||
+            'filteringModeDetails' in items || 'talonEntitlementSync' in items;
+        if (eligibilityChanged || 'rulesetConfig' in items) void refresh(eligibilityChanged);
     });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); }, { signal: lifetime.signal });
     window.addEventListener('pagehide', () => { ++revision; clearTimeout(policyTimer); enabled = false; clearPreview(); }, { signal: lifetime.signal });

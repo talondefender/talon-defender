@@ -124,10 +124,13 @@ async function testBannerPreview(context, control, state) {
       const state = (await getLocalStorage(control, [key]))[key];
       return state?.hides === hides ? state : null;
     });
-    async function hideAd() {
+    async function hideAd({ restartWorker = false } = {}) {
       await visible.waitFor();
       const action = await readControl('hide');
       assert(action.name && action.controls === 1 && !action.href && action.adExposed && action.aboveAd, 'hide button obscured the ad or exposed checkout');
+      if (restartWorker) {
+        assert(await stopExtensionServiceWorker(context, control, new URL(control.url()).hostname), 'could not stop worker before manual hide');
+      }
       await page.mouse.click(action.x, action.y);
       await frameLocator.waitFor({ state:'hidden' });
       await visible.waitFor({ state:'detached' });
@@ -152,7 +155,16 @@ async function testBannerPreview(context, control, state) {
     }
     const below = page.locator('#later');
     const before = (await below.boundingBox()).y;
-    await hideAd();
+    // Rotate the ad on the next task after the real mouse release. The click
+    // must collapse the reservation before the publisher replaces the slot.
+    await page.evaluate(() => window.addEventListener('pointerup', () => setTimeout(() => {
+      const slot = document.querySelector('#div-gpt-ad-demo');
+      const wrapper = slot.closest('.ad-wrapper');
+      wrapper.dataset.hiddenBeforeRotation = String(wrapper.getBoundingClientRect().height === 0);
+      slot.replaceWith(slot.cloneNode(true));
+    }, 0), { capture: true, once: true }));
+    await hideAd({ restartWorker: true });
+    await page.locator('.ad-wrapper[data-hidden-before-rotation="true"]').waitFor({ state:'attached' });
     await expectQuiet(1);
     assert(before - (await below.boundingBox()).y >= 110, 'ad wrapper still reserved space after hide');
     await page.locator('.ad-wrapper').evaluate(wrapper => {
