@@ -167,6 +167,16 @@ async function testBannerPreview(context, control, state) {
     await page.locator('.ad-wrapper[data-hidden-before-rotation="true"]').waitFor({ state:'attached' });
     await expectQuiet(1);
     assert(before - (await below.boundingBox()).y >= 110, 'ad wrapper still reserved space after hide');
+    const wrapper = page.locator('.ad-wrapper');
+    await wrapper.evaluate(el => {
+      el.removeAttribute('data-talon-banner-collapsed');
+      el.style.setProperty('display', 'grid', 'important');
+    });
+    await page.waitForFunction(() => {
+      const el = document.querySelector('.ad-wrapper');
+      return el.hasAttribute('data-talon-banner-collapsed') && el.getBoundingClientRect().height === 0;
+    });
+    await wrapper.evaluate(el => el.replaceWith(el.cloneNode(true)));
     await page.locator('.ad-wrapper').evaluate(wrapper => {
       const story = document.createElement('p');
       story.id = 'rotated-story';
@@ -174,6 +184,8 @@ async function testBannerPreview(context, control, state) {
       wrapper.append(story);
     });
     await page.locator('#rotated-story').waitFor({ state: 'visible' });
+    assert(await wrapper.evaluate(el => el.style.display === 'grid' && el.style.getPropertyPriority('display') === 'important'),
+      'releasing the cloned wrapper lost the publisher display setting');
     assert(await frameLocator.isHidden(), 'restoring publisher content also restored the hidden ad');
     assert(await page.locator(buttonHost('#div-gpt-ad-lazy')).isVisible(), 'hiding one slot removed the other control');
     assert(await page.locator('#ordinary').isVisible(), 'ordinary iframe was hidden');

@@ -43,6 +43,7 @@
         (fox ? reducedShelf + ' { grid-template-columns: repeat(auto-fit, minmax(min(100%, max(18rem, 40%)), 1fr)) !important; }' +
             reducedShelf + ' > .ad-container { grid-column: 1 / -1 !important; }' : ''));
     const widgetShells = new Map();
+    const shellMarks = new Map();
     const hiddenIds = new Set();
     let hiddenReservations = new WeakMap();
     let revision = 0;
@@ -184,12 +185,64 @@
             else node.style.removeProperty(prop);
         };
     }
+    function releaseShell(shell, previous = shell.getAttribute(hiddenAttr)) {
+        shell.removeAttribute(hiddenAttr);
+        if (previous === null || shell.style.display !== 'none' || shell.style.getPropertyPriority('display') !== 'important') return;
+        const suffix = ' !important';
+        const important = previous.endsWith(suffix);
+        shell.style.setProperty('display', important ? previous.slice(0, -suffix.length) : previous, important ? 'important' : '');
+    }
     function markShell(shell) {
-        if (!document.adoptedStyleSheets.includes(layout)) document.adoptedStyleSheets.push(layout);
-        shell.setAttribute(hiddenAttr, '');
-        const undoInline = shell.style.getPropertyPriority('display') === 'important' ?
-            setStyle(shell, 'display', 'none') : undefined;
-        return () => { shell.removeAttribute(hiddenAttr); undoInline?.(); };
+        let mark = shellMarks.get(shell);
+        if (!mark) {
+            // A publisher may clone the marked shell, including our inline
+            // override. Keep the original display declaration with the marker.
+            let previousDisplay = shell.getAttribute(hiddenAttr);
+            function enforce() {
+                if (!document.adoptedStyleSheets.includes(layout)) document.adoptedStyleSheets.push(layout);
+                if (!shell.hasAttribute(hiddenAttr)) shell.setAttribute(hiddenAttr, previousDisplay || '');
+                const display = shell.style.getPropertyValue('display');
+                const priority = shell.style.getPropertyPriority('display');
+                if (display !== 'none' || priority !== 'important') {
+                    previousDisplay = null;
+                    if (priority === 'important' || getComputedStyle(shell).display !== 'none') {
+                        previousDisplay = display + (priority ? ' !important' : '');
+                        shell.style.setProperty('display', 'none', 'important');
+                    }
+                } else if (previousDisplay === null) {
+                    // The publisher had already hidden this element.
+                    previousDisplay = 'none !important';
+                }
+                if (shell.getAttribute(hiddenAttr) !== (previousDisplay || '')) shell.setAttribute(hiddenAttr, previousDisplay || '');
+            }
+            enforce();
+            // A publisher may also observe and rewrite this style. Coalesce
+            // repairs before paint instead of trading mutations in a microtask loop.
+            let repairFrame;
+            const observer = new MutationObserver(() => {
+                if (repairFrame !== undefined) return;
+                repairFrame = requestAnimationFrame(() => {
+                    repairFrame = undefined;
+                    enforce();
+                });
+            });
+            observer.observe(shell, { attributes: true, attributeFilter: [hiddenAttr, 'style'] });
+            mark = {
+                owners: 0, enforce,
+                release() {
+                    observer.disconnect();
+                    cancelAnimationFrame(repairFrame);
+                    releaseShell(shell, previousDisplay);
+                },
+            };
+            shellMarks.set(shell, mark);
+        }
+        ++mark.owners;
+        return () => {
+            if (--mark.owners) return;
+            mark.release();
+            shellMarks.delete(shell);
+        };
     }
     function slotId(slot) {
         if (slot.matches(namedGoogleSlot)) return slot.id;
@@ -443,8 +496,9 @@
     }
     const sizes = new ResizeObserver(changes => {
         if (!hasContext()) return;
-        for (const { target } of changes) {
+        for (const { target, contentRect } of changes) {
             const entry = entries.get(target);
+            if (entry?.hidden && contentRect.height > 0 && contentRect.width > 0) shellMarks.get(entry.shell)?.enforce();
             if (entry) redraw(entry);
         }
     });
@@ -453,23 +507,26 @@
     let timer;
     function discover(root) {
         if (root.nodeType !== Node.ELEMENT_NODE || root.hasAttribute(preview)) return;
-        if (root.matches(candidates)) dirty.add(root);
-        for (const node of root.querySelectorAll(candidates)) dirty.add(node);
+        const selector = candidates + ',[' + hiddenAttr + ']';
+        if (root.matches(selector)) dirty.add(root);
+        for (const node of root.querySelectorAll(selector)) dirty.add(node);
     }
     function reconcile() {
         timer = undefined;
         if (!hasContext()) return;
+        const copiedShells = [];
         for (const entry of entries.values()) {
             if (!entry.slot.isConnected || !belongs(entry.slot)) forget(entry);
             else if (entry.hidden || touched.has(entry.slot) || entry.host?.isConnected === false) redraw(entry);
         }
         for (const node of dirty) {
+            if (node.hasAttribute(hiddenAttr) && !shellMarks.has(node)) copiedShells.push(node);
             const slot = identify(node);
             if (!slot || entries.has(slot)) continue;
             // A publisher may remount a creative with a fresh GPT id in the
             // very same reservation. A second, still-connected ad is independent.
             const previous = hiddenReservations.get(reservedShell(slot));
-            const entry = { slot, hidden: hiddenIds.has(slotId(slot)) || (!!previous && !previous.isConnected) };
+            const entry = { slot, hidden: hiddenIds.has(slotId(slot)) || previous === slot || (!!previous && !previous.isConnected) };
             entries.set(slot, entry);
             sizes.observe(slot);
             redraw(entry);
@@ -477,6 +534,11 @@
         dirty.clear();
         touched.clear();
         updateWidgets();
+        // Cloning a hidden wrapper also copies its style and our marker. Only
+        // retain them if the new wrapper still belongs to a hidden placement.
+        for (const shell of copiedShells) {
+            if (!shellMarks.has(shell) && shell.hasAttribute(hiddenAttr)) releaseShell(shell);
+        }
         placeOffer();
     }
     const changes = new MutationObserver(records => {
@@ -500,6 +562,7 @@
         if ((relevant || dirty.size) && timer === undefined) timer = setTimeout(reconcile, 70);
     });
     function clearPreview() {
+        const hadHiddenShells = shellMarks.size > 0;
         changes.disconnect();
         sizes.disconnect();
         clearTimeout(timer);
@@ -508,6 +571,9 @@
         touched.clear();
         for (const entry of entries.values()) forget(entry);
         updateWidgets();
+        if (hadHiddenShells) {
+            for (const shell of document.querySelectorAll('[' + hiddenAttr + ']')) releaseShell(shell);
+        }
         hiddenIds.clear();
         hiddenReservations = new WeakMap();
         document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== layout);
