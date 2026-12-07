@@ -185,6 +185,12 @@
   "pickerTipEnter": {
     "message": "Siirry elementin valintatilaan"
   },
+  "uiStatusUnavailable": {
+    "message": "Tila ei ole saatavilla"
+  },
+  "optionsFilterListsPausedHint": {
+    "message": "Luetteloiden asetukset on tallennettu. Aktivoi Talon Defender, niin automaattinen esto jatkuu."
+  },
   "uiLoading": {
     "message": "Ladataan..."
   },

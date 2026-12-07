@@ -1552,6 +1552,14 @@ const run = async () => {
         : null;
     });
     assert(paywallRules.length === 1, 'paywall allow-all rule was not installed');
+    const listOptions = await context.newPage();
+    await listOptions.goto('chrome-extension://' + extensionIdFromKey + '/options/options.html');
+    await listOptions.waitForFunction(() => {
+      const inputs = [...document.querySelectorAll('label.toggle input')];
+      return inputs.length === 5 && inputs.some(input => input.checked) && inputs.every(input =>
+        input.disabled && input.closest('label').querySelector('em').textContent === chrome.i18n.getMessage(
+          input.checked || input.indeterminate ? 'popupStatusProtectionPaused' : 'uiDisabled'));
+    });
     const expiredBannerPage = await testBannerPreview(context, page, 'expired');
 
     page = await writeEntitlementState(page, {
@@ -1573,6 +1581,10 @@ const run = async () => {
       return status;
     });
     assert(restoredStatus.status === 'trial', 'trial entitlement was not restored');
+    await listOptions.waitForFunction(() => [...document.querySelectorAll('label.toggle input')].every(input =>
+      !input.disabled && input.closest('label').querySelector('em').textContent === chrome.i18n.getMessage(
+        input.indeterminate ? 'uiPartial' : input.checked ? 'uiActive' : 'uiDisabled')));
+    await listOptions.close();
     await expiredBannerPage.waitForFunction(() =>
       !document.querySelector('[data-talon-banner-collapsed]') &&
       !document.querySelector('[data-talon-banner-offer]'));

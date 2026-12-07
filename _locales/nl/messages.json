@@ -185,6 +185,12 @@
   "pickerTipEnter": {
     "message": "Elementkiezer-modus openen"
   },
+  "uiStatusUnavailable": {
+    "message": "Status niet beschikbaar"
+  },
+  "optionsFilterListsPausedHint": {
+    "message": "Je lijstinstellingen zijn opgeslagen. Activeer Talon Defender om weer automatisch te blokkeren."
+  },
   "uiLoading": {
     "message": "Laden..."
   },

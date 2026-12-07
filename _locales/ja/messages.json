@@ -185,6 +185,12 @@
   "pickerTipEnter": {
     "message": "要素ピッカー モードに入る"
   },
+  "uiStatusUnavailable": {
+    "message": "状態を確認できません"
+  },
+  "optionsFilterListsPausedHint": {
+    "message": "リストの設定は保存されています。自動ブロックを再開するには、Talon Defender を有効にしてください。"
+  },
   "uiLoading": {
     "message": "読み込み中..."
   },

@@ -185,6 +185,12 @@
   "pickerTipEnter": {
     "message": "요소 선택기 모드로 들어가기"
   },
+  "uiStatusUnavailable": {
+    "message": "상태를 확인할 수 없음"
+  },
+  "optionsFilterListsPausedHint": {
+    "message": "목록 설정이 저장되어 있습니다. 자동 차단을 다시 시작하려면 Talon Defender를 활성화하세요."
+  },
   "uiLoading": {
     "message": "로딩 중..."
   },

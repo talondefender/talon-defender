@@ -1,5 +1,6 @@
 import { t } from "../shared/i18n.js";
-import { readEntitlement } from "../js/entitlement.js";
+import { ENTITLEMENT_STORAGE_KEY, readEntitlement } from "../js/entitlement.js";
+import { computeEntitlementState } from "../js/entitlement-logic.js";
 import {
   SUBSCRIBE_URL,
   SUPPORT_URL,
@@ -41,6 +42,7 @@ const subscribeNowButton = document.getElementById("subscribeNow");
 const showLicenseEntryButton = document.getElementById("showLicenseEntry");
 const recoverLicenseLink = document.getElementById("recoverLicenseLink");
 const licenseKeyHintEl = document.querySelector(".subscription-key-hint");
+const filterListsHintEl = document.getElementById("filterListsHint");
 const footerSupportLink = document.getElementById("footerSupport");
 const footerManageLink = document.getElementById("footerManage");
 const footerWhatsNewLink = document.getElementById("footerWhatsNew");
@@ -98,7 +100,7 @@ const FILTER_TOGGLES = [
   }
 ];
 
-let enabledRulesets = new Set();
+let enabledRulesets = null;
 let entitlementStatus = null;
 let paywalled = false;
 let licenseEntryVisible = false;
@@ -108,6 +110,8 @@ let runtimeStateChannel = null;
 let rulesetsLoaded = false;
 let rulesetRuntimeVerified = false;
 let entitlementLoaded = false;
+let entitlementRead = 0;
+let rulesetRead = 0;
 let pendingRulesetMutations = 0;
 let pendingAllowlistMutations = 0;
 let rulesetConfigRevision = null;
@@ -178,11 +182,7 @@ async function init() {
   wireAllowlist();
   const rulesetsPromise = refreshRulesets();
   const allowlistPromise = refreshAllowlist();
-  await refreshEntitlement();
-  entitlementLoaded = true;
-  setPaywalledUI(paywalled);
-  renderCoreFilterStatus();
-  await Promise.allSettled([rulesetsPromise, allowlistPromise]);
+  await Promise.all([refreshEntitlement(), rulesetsPromise, allowlistPromise]);
 }
 
 function setDocumentLanguage() {
@@ -294,7 +294,7 @@ function renderEntitlementStatus(status) {
     subscriptionSubstatusEl.hidden = true;
   }
   const now = Date.now();
-  const state = status?.status || "expired";
+  const state = status?.status;
   if (state === "paid") {
     const until = Number(status?.entitledUntilMs) || 0;
     subscriptionStatusEl.textContent = until
@@ -316,6 +316,10 @@ function renderEntitlementStatus(status) {
     }
     return;
   }
+  if (state !== "expired") {
+    subscriptionStatusEl.textContent = t("uiStatusUnavailable");
+    return;
+  }
   const errMessage = typeof status?.lastErrorMessage === "string" ? status.lastErrorMessage.trim() : "";
   const errCode = typeof status?.lastErrorCode === "string" ? status.lastErrorCode.trim() : "";
   const errText = errMessage || errCode;
@@ -325,17 +329,19 @@ function renderEntitlementStatus(status) {
 }
 
 async function refreshEntitlement(nextStatus = null) {
-  if (nextStatus && typeof nextStatus === "object") {
-    entitlementStatus = nextStatus;
-  } else {
-    try {
-      entitlementStatus = await chrome.runtime.sendMessage({ what: "getEntitlementStatus" });
-    } catch (_error) {
-      entitlementStatus = { status: "expired" };
-    }
+  const read = ++entitlementRead;
+  if (!nextStatus?.status) {
+    nextStatus = await sendRuntimeMessageWithTimeout({ what: "getEntitlementStatus" }).catch(() => null);
   }
-  paywalled = entitlementStatus?.status === "expired";
+  if (read !== entitlementRead) return;
+  entitlementStatus = nextStatus;
+  entitlementLoaded = true;
+  paywalled = !["trial", "paid"].includes(entitlementStatus?.status);
+  if (paywalled) rulesetRuntimeVerified = false;
   renderEntitlementStatus(entitlementStatus);
+  setPaywalledUI(paywalled);
+  renderCoreFilterStatus();
+  filterListsHintEl.textContent = t(entitlementStatus?.status === "expired" ? "optionsFilterListsPausedHint" : "optionsFilterListsHint");
   const isPaid = entitlementStatus?.status === "paid";
   const canReplaceDevice = !isPaid &&
     entitlementStatus?.licenseKeyPresent &&
@@ -344,6 +350,7 @@ async function refreshEntitlement(nextStatus = null) {
   if (licenseLockedEl && licenseKeyLockedEl) {
     if (isPaid) {
       const stored = await readEntitlement();
+      if (read !== entitlementRead) return;
       storedLicenseKey = typeof stored?.licenseKey === "string" ? stored.licenseKey.trim() : "";
       licenseKeyRevealed = false;
       updateLockedKeyDisplay();
@@ -443,7 +450,6 @@ function wireLicense() {
       }
       useThisDeviceButton.disabled = false;
       await refreshEntitlement(nextStatus);
-      setPaywalledUI(paywalled);
       if (replaceError && entitlementStatus?.status !== "paid") {
         console.error("Device replace failed", replaceError);
       }
@@ -540,7 +546,6 @@ function wireFooterRemoveLicense() {
       licenseKeyEl.value = "";
     }
     await refreshEntitlement(nextStatus);
-    setPaywalledUI(paywalled);
     if (licenseStatusEl) {
       licenseStatusEl.textContent = t("licenseStatusRemoved");
     }
@@ -576,7 +581,6 @@ async function activateLicense() {
   }
 
   await refreshEntitlement(nextStatus);
-  setPaywalledUI(paywalled);
   const isPaid = entitlementStatus?.status === "paid";
   if (isPaid) {
     if (licenseStatusEl) {
@@ -632,12 +636,35 @@ function wireRuntimeStateUpdates() {
   if (runtimeStateChannel !== null) {
     return;
   }
+  const refreshProtection = status => {
+    refreshEntitlement(status).then(refreshRulesets).catch(error => console.error("Failed to refresh protection status", error));
+  };
+  // Reading the entitlement in another tab can reconcile expiry without a broadcast.
+  chrome.storage.onChanged.addListener((changes, area) => {
+    const change = changes[ENTITLEMENT_STORAGE_KEY];
+    if (area !== "local" || !change) return;
+    const next = computeEntitlementState(change.newValue || {});
+    if (computeEntitlementState(change.oldValue || {}).status !== next.status) refreshProtection(next);
+  });
   try {
     runtimeStateChannel = new BroadcastChannel(OPTIONS_BROADCAST_CHANNEL);
     runtimeStateChannel.onmessage = (event) => {
       const message = event?.data;
       if (!(message instanceof Object)) {
         return;
+      }
+      if (message.entitlement?.status && message.entitlement.status !== entitlementStatus?.status) {
+        refreshProtection(message.entitlement);
+      }
+      const hasLists = Array.isArray(message.enabledRulesets);
+      const hasVerification = typeof message.runtimeVerified === "boolean";
+      if (hasLists || hasVerification) {
+        if (!enabledRulesets && (!hasLists || !hasVerification)) {
+          void refreshRulesets();
+          return;
+        }
+        // A live update takes precedence over a snapshot requested earlier.
+        ++rulesetRead;
       }
       if (Array.isArray(message.enabledRulesets)) {
         rulesetsLoaded = true;
@@ -678,14 +705,16 @@ function wireAllowlist() {
 }
 
 async function refreshRulesets() {
-  rulesetsLoaded = false;
-  renderCoreFilterStatus();
+  const read = ++rulesetRead;
+  // Keep known choices visible while a newer snapshot is being read.
+  if (!rulesetsLoaded) renderCoreFilterStatus();
   try {
     let enabled = null;
     const snapshot = await sendRuntimeMessageWithTimeout(
       { what: "getOptionsPageData" },
       { timeoutMs: 4000 }
     ).catch(() => null);
+    if (read !== rulesetRead) return;
     if (Array.isArray(snapshot?.enabledRulesets)) {
       enabled = snapshot.enabledRulesets;
       rulesetRuntimeVerified = snapshot.runtimeVerified === true;
@@ -696,29 +725,30 @@ async function refreshRulesets() {
         { what: "getEnabledRulesets" },
         { timeoutMs: 4000 }
       );
+      if (read !== rulesetRead) return;
       rulesetConfigRevision = null;
       rulesetRuntimeVerified = false;
     }
-    enabledRulesets = new Set(normalizeEnabledRulesets(enabled));
+    enabledRulesets = Array.isArray(enabled) ? new Set(normalizeEnabledRulesets(enabled)) : null;
   } catch (error) {
+    if (read !== rulesetRead) return;
     console.error("Failed to load ruleset state", error);
-    enabledRulesets = new Set();
+    enabledRulesets = null;
     rulesetRuntimeVerified = false;
     rulesetConfigRevision = null;
-  } finally {
-    rulesetsLoaded = true;
   }
+  rulesetsLoaded = true;
   renderCoreFilterStatus();
 }
 
 function getToggleActivityState(entry) {
-  return getRulesetToggleState(Array.from(enabledRulesets), entry.rulesets);
+  return getRulesetToggleState(Array.from(enabledRulesets || []), entry.rulesets);
 }
 
 function renderCoreFilterStatus() {
   FILTER_TOGGLES.forEach((entry) => {
     if (!entry.checkbox) return;
-    if (rulesetsLoaded === false) {
+    if (!rulesetsLoaded || !entitlementLoaded) {
       entry.checkbox.checked = false;
       entry.checkbox.indeterminate = true;
       entry.checkbox.disabled = true;
@@ -728,30 +758,30 @@ function renderCoreFilterStatus() {
       }
       return;
     }
-    const { allEnabled, partial } = getToggleActivityState(entry);
+    const { allEnabled, anyEnabled, partial } = getToggleActivityState(entry);
     entry.checkbox.checked = allEnabled;
-    entry.checkbox.indeterminate = partial;
+    entry.checkbox.indeterminate = partial || enabledRulesets === null;
     entry.checkbox.disabled =
-      entitlementLoaded === false ||
+      enabledRulesets === null ||
       paywalled ||
       rulesetRuntimeVerified === false ||
       pendingRulesetMutations !== 0;
     if (entry.statusEl) {
-      const stateText = rulesetRuntimeVerified === false
-        ? t("uiLoading")
-        : partial
-        ? t("uiPartial")
-        : allEnabled
-          ? t("uiActive")
-          : t("uiDisabled");
-      const stateClass = rulesetRuntimeVerified === false
-        ? "warn"
-        : partial
-        ? "warn"
-        : allEnabled
-          ? "ok"
-          : "muted";
-      entry.statusEl.textContent = stateText;
+      let stateKey = "uiDisabled";
+      let stateClass = "muted";
+      if (enabledRulesets !== null && entitlementStatus?.status === "expired") {
+        if (anyEnabled) stateKey = "popupStatusProtectionPaused";
+      } else if (!rulesetRuntimeVerified || paywalled || enabledRulesets === null) {
+        stateKey = "uiStatusUnavailable";
+        stateClass = "warn";
+      } else if (partial) {
+        stateKey = "uiPartial";
+        stateClass = "warn";
+      } else if (allEnabled) {
+        stateKey = "uiActive";
+        stateClass = "ok";
+      }
+      entry.statusEl.textContent = t(stateKey);
       entry.statusEl.className = `toggle-status ${stateClass}`;
     }
   });

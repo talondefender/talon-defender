@@ -185,6 +185,12 @@
   "pickerTipEnter": {
     "message": "Element-Picker aktivieren"
   },
+  "uiStatusUnavailable": {
+    "message": "Status nicht verfügbar"
+  },
+  "optionsFilterListsPausedHint": {
+    "message": "Ihre Listeneinstellungen sind gespeichert. Aktivieren Sie Talon Defender, um die automatische Blockierung fortzusetzen."
+  },
   "uiLoading": {
     "message": "Lädt..."
   },

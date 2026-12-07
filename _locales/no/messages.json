@@ -185,6 +185,12 @@
   "pickerTipEnter": {
     "message": "Gå inn i elementvelger-modus"
   },
+  "uiStatusUnavailable": {
+    "message": "Status utilgjengelig"
+  },
+  "optionsFilterListsPausedHint": {
+    "message": "Listeinnstillingene dine er lagret. Aktiver Talon Defender for å gjenoppta automatisk blokkering."
+  },
   "uiLoading": {
     "message": "Laster..."
   },

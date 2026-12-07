@@ -185,6 +185,12 @@
   "pickerTipEnter": {
     "message": "Enter element picker mode"
   },
+  "uiStatusUnavailable": {
+    "message": "Status unavailable"
+  },
+  "optionsFilterListsPausedHint": {
+    "message": "Your list settings are saved. Activate Talon Defender to resume automatic blocking."
+  },
   "uiLoading": {
     "message": "Loading..."
   },
