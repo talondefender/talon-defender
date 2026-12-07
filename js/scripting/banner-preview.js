@@ -662,7 +662,7 @@ img { width: 20px; height: 20px; flex: none; }
     min-width: 0 !important;
     padding: 6px 5px 6px 8px !important;
     border-radius: 5px !important;
-    background: #edf6f5 !important;
+    background: #fff4c2 !important;
     color: #18343b !important;
     font: 14px/1.4 system-ui,sans-serif !important;
     pointer-events: auto !important;
