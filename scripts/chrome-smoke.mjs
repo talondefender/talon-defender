@@ -368,20 +368,51 @@ async function testBannerPreview(context, control, state) {
       const mastheadAd = layoutPage.locator('.masthead-banner-ad-container');
       const mastheadButton = layoutPage.locator(marker);
       await mastheadButton.waitFor();
-      await layoutPage.locator('#dfp-ad-leader').evaluate((slot, creative) => {
+      await layoutPage.locator('#dfp-ad-leader').evaluate(slot => {
         slot.style.cssText = 'width:728px;height:110px';
-        slot.innerHTML = '<div class="ad-slot__label">Advertisement</div>' + creative;
-      }, frame);
+        slot.innerHTML = '<div class="ad-slot__label">Advertisement</div>' +
+          '<div id="google_ads_iframe_rich__container__"><iframe id="google_ads_iframe_rich" hidden></iframe></div>';
+      });
+      // Some auctions expand outside the delivery iframe after the button has appeared.
+      const creativeContainer = layoutPage.locator('#google_ads_iframe_rich__container__');
+      await creativeContainer.evaluate(el => {
+        el.insertAdjacentHTML('beforeend','<div><div><iframe title="Display creative" srcdoc="Ad"></iframe></div></div>');
+      });
       await layoutPage.waitForTimeout(180);
-      assert(await mastheadButton.count() === 1, 'filled ad produced duplicate controls or targeted editorial content');
+      assert(await mastheadButton.count() === 1 && await mastheadButton.isVisible() &&
+        await creativeContainer.locator('[title="Display creative"]').isVisible(),
+        'the filled creative and its single manual button must both remain visible before a click');
+      await layoutPage.locator('#dfp-ad-mixed').evaluate(el => {
+        el.insertAdjacentHTML('beforeend','<div id="google_ads_iframe_other__container__"><p>Editorial caption</p>' +
+          '<iframe id="google_ads_iframe_different"></iframe></div>');
+      });
+      await layoutPage.waitForTimeout(180);
+      assert(await mastheadButton.count() === 1, 'creative authorized a manual hide on a mixed editorial slot');
       const nav = layoutPage.locator('nav');
       const navBefore = await nav.evaluate(el => el.getBoundingClientRect().top);
       await layoutPage.keyboard.press('Tab');
       await layoutPage.keyboard.press('Enter');
       await mastheadAd.waitFor({state:'hidden'});
       assert(await nav.isVisible() && await nav.evaluate(el => el.getBoundingClientRect().top) <= navBefore - 250 &&
-        await layoutPage.locator('h1').isVisible() && await layoutPage.locator('#dfp-ad-mixed p').isVisible(),
+        await layoutPage.locator('h1').isVisible() && await layoutPage.locator('#dfp-ad-mixed > p').isVisible() &&
+        await layoutPage.getByText('Editorial caption').isVisible(),
         'manual hide failed to reclaim the masthead reservation or removed neighboring content');
+      await layoutPage.reload();
+      await mastheadButton.waitFor();
+      // Chrome may leave listeners on an old tab after an unpacked reload.
+      // Force the synchronous failure in that tab's isolated world.
+      await control.evaluate(async id => {
+        await chrome.scripting.executeScript({target:{tabId:id}, func:() => {
+          const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+          chrome.runtime.sendMessage = (request, ...args) => {
+            if (request.what === 'getBannerPreviewPolicy') throw new Error('Extension context invalidated.');
+            return send(request, ...args);
+          };
+          window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}));
+        }});
+      }, await getTabIdForUrl(control, layoutPage.url()));
+      await mastheadButton.waitFor({state:'detached'});
+      assert(await mastheadAd.isVisible(), 'losing the extension context collapsed the ad');
     } finally { await layoutPage.close(); }
     keepForRestoration = true;
     return page;

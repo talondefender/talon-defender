@@ -1,7 +1,8 @@
 // Manual, per-slot cosmetic filtering for the expired-trial preview.
 (() => {
     if (window !== top || chrome.extension.inIncognitoContext) return;
-    const policy = (includeSelectors = false) => chrome.runtime.sendMessage({ what: 'getBannerPreviewPolicy', includeSelectors });
+    const lifetime = new AbortController();
+    const policy = (includeSelectors = false) => send({ what: 'getBannerPreviewPolicy', includeSelectors });
     const text = key => chrome.i18n.getMessage(key);
     const onSite = host => location.hostname === host || location.hostname.endsWith('.' + host);
     const cnn = onSite('cnn.com');
@@ -52,6 +53,32 @@
     let focusMarker;
     let policyTimer;
 
+    function retire() {
+        if (lifetime.signal.aborted) return;
+        lifetime.abort();
+        ++revision;
+        enabled = false;
+        clearTimeout(policyTimer);
+        clearPreview();
+    }
+    function hasContext() {
+        if (lifetime.signal.aborted) return false;
+        if (chrome.runtime?.id) return true;
+        retire();
+        return false;
+    }
+    async function send(request) {
+        if (!hasContext()) return null;
+        try {
+            return await chrome.runtime.sendMessage(request);
+        } catch (error) {
+            // Reloading an unpacked extension can throw synchronously from an
+            // old document, before sendMessage even returns a Promise.
+            if (!chrome.runtime?.id || /extension context invalidated/i.test(error?.message)) retire();
+            return null;
+        }
+    }
+
     function isAdFrame(frame) {
         if (frame.closest(googleSlot) && /^(?:google_ads_iframe_|aswift_)/.test(frame.id)) return true;
         try {
@@ -67,6 +94,15 @@
         return node.matches('.ad-label,.advertisement-label,.ad-slot__label,p,span,small') && !node.childElementCount &&
             !node.matches('[role],[tabindex],[contenteditable],a,button') && /^(?:ad|advertisement)s?$/i.test(node.textContent.trim());
     }
+    // A rich-media ad can render beside its delivery iframe inside the same
+    // provider-owned container. Match the frame/container pair before treating
+    // that subtree as a creative; keep checking the slot's other children.
+    function isCreativeContainer(node) {
+        if (!node.matches('div[id^="google_ads_iframe_"][id$="__container__"]') ||
+            !node.closest(googleSlot)) return false;
+        return [...node.children].some(frame => frame.localName === 'iframe' &&
+            frame.id + '__container__' === node.id);
+    }
     function adOnly(node, depth = 0, single = false) {
         if (depth > 5) return false;
         let branches = 0;
@@ -77,6 +113,7 @@
             if (isAdLabel(child)) continue;
             if (single && ++branches > 1) return false;
             if (child.matches('iframe') && isAdFrame(child)) continue;
+            if (isCreativeContainer(child)) continue;
             if (child.matches('div,ins') && ((single && !child.matches('[role],[tabindex],[contenteditable]')) || child.matches(googleSlot) ||
                 child.matches('[id^="google_ads_iframe_"],[id^="aswift_"]') ||
                 child.querySelector(frames)) && adOnly(child, depth + 1, single)) continue;
@@ -320,7 +357,8 @@
         if (entry.pending || entry.hidden) return;
         entry.pending = true;
         try {
-            const answer = await policy().catch(() => null);
+            const answer = await policy();
+            if (!hasContext()) return;
             if (!enabled || !answer?.enabled || entries.get(entry.slot) !== entry || !belongs(entry.slot)) return;
             const restoreFocus = fromKeyboard && document.activeElement === entry.host;
             entry.hidden = true;
@@ -338,8 +376,8 @@
             hiddenBoundary(entry).before(focusMarker);
             if (restoreFocus) focusMarker.focus({ preventScroll: true });
             const marker = focusMarker;
-            const result = await chrome.runtime.sendMessage({ what: 'recordBannerManualHide' }).catch(() => null);
-            if (result?.offer && enabled && marker === focusMarker && entry.slot.isConnected &&
+            const result = await send({ what: 'recordBannerManualHide' });
+            if (result?.offer && hasContext() && enabled && marker === focusMarker && entry.slot.isConnected &&
                 entries.get(entry.slot) === entry) showOffer(entry, restoreFocus);
         } finally { entry.pending = false; }
     }
@@ -401,6 +439,7 @@
         entry.undoCollapse?.();
     }
     const sizes = new ResizeObserver(changes => {
+        if (!hasContext()) return;
         for (const { target } of changes) {
             const entry = entries.get(target);
             if (entry) redraw(entry);
@@ -416,6 +455,7 @@
     }
     function reconcile() {
         timer = undefined;
+        if (!hasContext()) return;
         for (const entry of entries.values()) {
             if (!entry.slot.isConnected || !belongs(entry.slot)) forget(entry);
             else if (entry.hidden || touched.has(entry.slot) || entry.host?.isConnected === false) redraw(entry);
@@ -476,8 +516,8 @@
     }
     async function refresh() {
         const turn = ++revision;
-        const answer = await policy(true).catch(() => null);
-        if (turn !== revision) return;
+        const answer = await policy(true);
+        if (turn !== revision || !hasContext()) return;
         clearTimeout(policyTimer);
         if (Number.isFinite(answer?.refreshAfterMs) && answer.refreshAfterMs > 0) {
             policyTimer = setTimeout(refresh, Math.min(answer.refreshAfterMs, 2147483647));
@@ -504,9 +544,9 @@
         if (area === 'managed' || 'rulesetConfig' in items || 'talonEntitlement' in items || 'filteringModeDetails' in items ||
             'talonEntitlementSync' in items) void refresh();
     });
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); });
-    window.addEventListener('pagehide', () => { ++revision; clearTimeout(policyTimer); enabled = false; clearPreview(); });
-    window.addEventListener('pageshow', event => { if (event.persisted) void refresh(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); }, { signal: lifetime.signal });
+    window.addEventListener('pagehide', () => { ++revision; clearTimeout(policyTimer); enabled = false; clearPreview(); }, { signal: lifetime.signal });
+    window.addEventListener('pageshow', event => { if (event.persisted) void refresh(); }, { signal: lifetime.signal });
 
     const STYLE = `
 :host {
