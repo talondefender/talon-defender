@@ -167,11 +167,14 @@
   "filterCatalogRequiredLabel": {
     "message": "必須"
   },
+  "storeName": {
+    "message": "Talon Defender – YouTube™・ウェブサイト向け広告ブロッカー"
+  },
   "extensionName": {
     "message": "Talon Defender"
   },
   "extensionDescription": {
-    "message": "広告とトラッカーをブロックします。"
+    "message": "YouTube™をはじめ、さまざまなウェブサイトで広告をブロックします。"
   },
   "actionDefaultTitle": {
     "message": "Talon Defender"

@@ -329,7 +329,7 @@
       "run_at": "document_start"
     }
   ],
-  "name": "__MSG_extensionName__",
+  "name": "__MSG_storeName__",
   "options_page": "options/options.html",
   "permissions": [
     "activeTab",
@@ -346,7 +346,7 @@
   "storage": {
     "managed_schema": "managed_storage.json"
   },
-  "version": "0.1.27",
+  "version": "0.1.28",
   "web_accessible_resources": [
     {
       "resources": [ "icons/icon128.png" ],

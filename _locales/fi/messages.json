@@ -167,11 +167,14 @@
   "filterCatalogRequiredLabel": {
     "message": "Pakollinen"
   },
+  "storeName": {
+    "message": "Talon Defender – Mainosten esto YouTube™-palvelussa ja muilla sivustoilla"
+  },
   "extensionName": {
     "message": "Talon Defender"
   },
   "extensionDescription": {
-    "message": "Estää mainokset ja seurannan."
+    "message": "Estää mainoksia YouTube™-palvelussa ja kaikkialla verkossa."
   },
   "actionDefaultTitle": {
     "message": "Talon Defender"

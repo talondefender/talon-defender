@@ -167,11 +167,14 @@
   "filterCatalogRequiredLabel": {
     "message": "Obligatorio"
   },
+  "storeName": {
+    "message": "Talon Defender – Bloqueador de anuncios para YouTube™ y otros sitios web"
+  },
   "extensionName": {
     "message": "Talon Defender"
   },
   "extensionDescription": {
-    "message": "Bloquea anuncios y rastreadores."
+    "message": "Bloquea anuncios en YouTube™ y en toda la web."
   },
   "actionDefaultTitle": {
     "message": "Talon Defender"

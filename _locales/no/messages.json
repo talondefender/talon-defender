@@ -167,11 +167,14 @@
   "filterCatalogRequiredLabel": {
     "message": "Påkrevd"
   },
+  "storeName": {
+    "message": "Talon Defender – Annonseblokkering for YouTube™ og andre nettsider"
+  },
   "extensionName": {
     "message": "Talon Defender"
   },
   "extensionDescription": {
-    "message": "Blokkerer annonser og sporere."
+    "message": "Blokkerer reklame på YouTube™ og på resten av nettet."
   },
   "actionDefaultTitle": {
     "message": "Talon Defender"

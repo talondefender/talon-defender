@@ -167,11 +167,14 @@
   "filterCatalogRequiredLabel": {
     "message": "필수"
   },
+  "storeName": {
+    "message": "Talon Defender – YouTube™ 및 웹사이트용 광고 차단기"
+  },
   "extensionName": {
     "message": "Talon Defender"
   },
   "extensionDescription": {
-    "message": "광고와 추적기를 차단합니다."
+    "message": "YouTube™를 비롯한 다양한 웹사이트에서 광고를 차단합니다."
   },
   "actionDefaultTitle": {
     "message": "Talon Defender"
