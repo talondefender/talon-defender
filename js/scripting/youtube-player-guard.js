@@ -69,6 +69,340 @@ const markGuard = value => {
 
 markGuard('entered');
 
+// A short pre-roll can finish while the real watch player is still at zero.
+// Read only the JSON data for that same watch page. Never execute markup, read
+// another origin, persist the response, or change the site's network methods.
+const readWatchStart = async (win, id, signal) => {
+    const url = new win.URL('/watch', win.location.origin);
+    url.searchParams.set('v', id);
+    const response = await win.fetch(url.href, {
+        mode: 'same-origin', credentials: 'same-origin', redirect: 'error',
+        referrerPolicy: 'no-referrer', cache: 'no-store', priority: 'low', signal,
+    });
+    const limit = 2 * 1024 * 1024;
+    if ( signal.aborted || response.status !== 200 || response.redirected ||
+        response.url !== url.href || !/^text\/html\b/i.test(response.headers.get('content-type')) ||
+        Number(response.headers.get('content-length')) > limit || !response.body?.getReader ) { return; }
+
+    const reader = response.body.getReader();
+    const decoder = new win.TextDecoder('utf-8', { fatal: true });
+    const marker = /<script\b[^<>]{0,1024}>\s*(?:var\s+ytInitialPlayerResponse|window\[['"]ytInitialPlayerResponse['"]\])\s*=\s*(?=\{)/i;
+    let size = 0, chunk = '', found = false, depth = 0, quoted = false, escaped = false;
+    const pieces = [];
+    try {
+        while ( !signal.aborted ) {
+            const { done, value } = await reader.read();
+            if ( done || signal.aborted || !value?.byteLength ) { return; }
+            size += value.byteLength;
+            if ( size > limit ) { return; }
+            chunk += decoder.decode(value, { stream: true });
+            if ( !found ) {
+                const match = marker.exec(chunk);
+                if ( !match ) {
+                    // Retain just enough for a declaration split between chunks.
+                    chunk = chunk.slice(-1280);
+                    continue;
+                }
+                found = true;
+                chunk = chunk.slice(match.index + match[0].length);
+            }
+            for ( let i = 0; i < chunk.length; i++ ) {
+                const c = chunk[i];
+                if ( quoted ) {
+                    if ( escaped ) { escaped = false; }
+                    else if ( c === '\\' ) { escaped = true; }
+                    else if ( c === '"' ) { quoted = false; }
+                } else if ( c === '"' ) {
+                    quoted = true;
+                } else if ( c === '{' ) {
+                    depth++;
+                } else if ( c === '}' && --depth === 0 ) {
+                    pieces.push(chunk.slice(0, i + 1));
+                    return win.JSON.parse(pieces.join(''));
+                }
+            }
+            pieces.push(chunk);
+            chunk = '';
+        }
+    } finally {
+        reader.cancel().catch(() => {});
+    }
+};
+
+const watchStartAvailable = (response, id) => {
+    const data = response?.videoDetails;
+    const stream = response?.streamingData;
+    const start = response?.playerConfig?.playbackStartConfig;
+    return response?.playabilityStatus?.status === 'OK' && data?.videoId === id &&
+        data.isLiveContent === false && !data.isUpcoming && !data.isPrivate &&
+        Number(data.lengthSeconds) > 0 && !response.playabilityStatus.errorScreen &&
+        !!response.playerConfig?.audioConfig && !response.playerConfig.inlinePlaybackConfig &&
+        Number(start?.startSeconds ?? 0) === 0 && Number(start?.startTimeMs ?? 0) === 0 &&
+        typeof stream?.serverAbrStreamingUrl === 'string' && !!stream.serverAbrStreamingUrl &&
+        !stream.licenseInfos?.length &&
+        Array.isArray(stream.adaptiveFormats) && stream.adaptiveFormats.length > 0;
+};
+
+const matchingWatchStart = (original, fresh, id) => {
+    if ( !watchStartAvailable(original, id) || !watchStartAvailable(fresh, id) ||
+        original.videoDetails.lengthSeconds !== fresh.videoDetails.lengthSeconds ||
+        original.streamingData.serverAbrStreamingUrl === fresh.streamingData.serverAbrStreamingUrl ||
+        (fresh.adSlots !== undefined && !(Array.isArray(fresh.adSlots) && fresh.adSlots.length === 0)) ||
+        !!fresh.endscreen !== !!original.endscreen ) { return false; }
+
+    // A forecast is not an assigned pre-roll. Reject fresh ad slots and
+    // unfamiliar start placements. Never remove any ad data from a response.
+    if ( fresh.playerAds !== undefined && (!Array.isArray(fresh.playerAds) ||
+        fresh.playerAds.some(entry => !entry?.playerLegacyDesktopWatchAdsRenderer ||
+            Object.keys(entry).length !== 1)) ) { return false; }
+    if ( fresh.adPlacements !== undefined && !Array.isArray(fresh.adPlacements) ) { return false; }
+    for ( const item of fresh.adPlacements || [] ) {
+        const ad = item.adPlacementRenderer;
+        const kind = ad?.config?.adPlacementConfig?.kind;
+        if ( kind === 'AD_PLACEMENT_KIND_MILLISECONDS' || kind === 'AD_PLACEMENT_KIND_END' ) { continue; }
+        if ( kind !== 'AD_PLACEMENT_KIND_START' || !ad.renderer?.clientForecastingAdRenderer ||
+            Object.keys(ad.renderer).length !== 1 ) { return false; }
+    }
+    const signature = response => {
+        const formats = response.streamingData.adaptiveFormats;
+        if ( !formats.some(f => f.height > 0 && f.width > 0 && f.fps > 0) ||
+            !formats.some(f => f.audioTrack?.id || f.mimeType?.startsWith('audio/')) ) { return; }
+        const media = formats.map(f => JSON.stringify([
+            f.itag, f.mimeType, f.width, f.height, f.fps, f.colorInfo?.transferCharacteristics,
+            f.audioChannels, f.audioSampleRate, f.audioTrack?.id, !!f.audioTrack?.audioIsDefault,
+        ]));
+        const captions = response.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
+        const tracks = captions.map(t => [t.vssId, t.languageCode, t.kind].join('/'));
+        return JSON.stringify([media.sort(), tracks.sort()]);
+    };
+    const before = signature(original);
+    return !!before && signature(fresh) === before;
+};
+
+
+// Run one cancellable check per opening. Ordinary playback always has priority.
+const watchAdHandoff = win => {
+    const doc = win.document;
+    if ( win !== win.top || win.location?.origin !== 'https:' + '//www.youtube.com' ||
+        typeof win.fetch !== 'function' || !win.AbortController || !win.TextDecoder ) { return; }
+    const scope = new win.AbortController();
+    const attr = key => doc.documentElement?.getAttribute(key);
+    const adMode = p => p.matches('.ad-showing,.ad-interrupting');
+    const skipCount = () => Number(attr('data-talon-youtube-skip-activations') || 0);
+    const available = () => doc.visibilityState === 'visible' &&
+        !doc.fullscreenElement && !doc.pictureInPictureElement &&
+        attr('data-talon-youtube-guard-main') === 'installed' &&
+        attr('data-talon-youtube-ad-skip') === 'running' &&
+        win.navigator?.onLine !== false && !win.navigator?.connection?.saveData &&
+        ![ 'slow-2g', '2g', '3g' ].includes(win.navigator?.connection?.effectiveType);
+    const watchId = () => {
+        if ( win.location.pathname !== '/watch' || win.location.hash ) { return; }
+        const query = new win.URL(win.location.href).searchParams;
+        const id = query.get('v');
+        if ( !id || !/^[\w-]{11}$/.test(id) || query.getAll('v').length !== 1 ) { return; }
+        for ( const key of query.keys() ) {
+            if ( ![ 'v', 'pp', 'si', 'feature' ].includes(key) ) { return; }
+        }
+        return id;
+    };
+    let pending, last;
+    const cancel = () => {
+        const state = pending;
+        if ( !state ) { return; }
+        pending = undefined;
+        win.clearTimeout(state.timer);
+        win.clearTimeout(state.expiry);
+        win.clearTimeout(state.deadline);
+        state.controller.abort();
+    };
+    const visible = player => !player.hidden && !player.inert &&
+        player.getAttribute?.('aria-hidden') !== 'true' &&
+        player.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) !== false;
+    const nextMatches = (player, id) => {
+        const current = player.getWatchNextResponse?.()?.currentVideoEndpoint?.watchEndpoint;
+        return current?.videoId === id && !current.playlistId && !current.startTimeSeconds;
+    };
+    const empty = state => {
+        const { player, video, id } = state;
+        if ( pending !== state || !available() || id !== watchId() ||
+            player !== doc.getElementById('movie_player') || !player.isConnected || !visible(player) ||
+            !video.isConnected || player.querySelectorAll('video').length !== 1 ||
+            video !== player.querySelector('video.html5-main-video') ||
+            !state.content || state.content !== video.currentSrc || adMode(player) ||
+            !player.classList.contains('buffering-mode') || video.ended || video.paused ||
+            video.seeking || video.error || video.currentTime !== 0 || video.readyState !== 0 ||
+            video.buffered.length !== 0 || video.playbackRate !== 1 ||
+            player.getPlaybackRate?.() !== 1 || player.isMuted?.() !== video.muted ||
+            player.getCurrentTime?.() !== 0 || player.getPlayerState?.() !== -1 ||
+            player.isInline?.() !== false || player.getPlaylistId?.() ||
+            player.getPreferredQuality?.() !== 'auto' ||
+            typeof player.loadVideoByPlayerVars !== 'function' ) { return false; }
+        const d = player.getVideoData?.();
+        const info = player.getProgressState?.();
+        return d?.video_id === id && !d.isLive && !d.isWindowedLive && !d.isPremiere &&
+            !d.ypcPreview && info?.allowSeeking && !info.isAtLiveHead &&
+            info.current === 0 && info.loaded === 0 && info.clipStart === 0 && info.seekableStart === 0 &&
+            nextMatches(player, id);
+    };
+    const selection = (p, v) => JSON.stringify([
+        p.getUserPlaybackQualityPreference?.(), p.getAudioTrack?.()?.id,
+        p.getOption?.('captions', 'track')?.languageCode,
+        p.querySelector('.ytp-subtitles-button')?.getAttribute('aria-pressed'),
+        p.querySelector('a.ytp-next-button[href]')?.href, v.muted, v.volume,
+    ]);
+    const beginRead = state => {
+        last = state.id;
+        // A completed read can precede the end of the ad. Bound the network
+        // read separately from the lifetime of this opening.
+        state.deadline = win.setTimeout(cancel, 2200);
+        state.read = readWatchStart(win, state.id, state.controller.signal)
+            .catch(() => {})
+            .finally(() => win.clearTimeout(state.deadline));
+    };
+    // The page can answer during the second accelerated ad. A short ad can
+    // release its source without an ended event. Still require a different
+    // playing ad and keep the result inert until the watch player is empty.
+    const secondAd = state => {
+        const { video, player, id } = state;
+        if ( state.read || player.getPlayerState?.() !== -1 ||
+            player.getPreferredQuality?.() !== 'auto' || player.isInline?.() !== false ||
+            ![ 'auto', 'hd1080' ].includes(player.getUserPlaybackQualityPreference?.()) ||
+            player.getPlaylistId?.() || typeof player.loadVideoByPlayerVars !== 'function' ||
+            player.querySelectorAll('video').length !== 1 || video.readyState !== 4 ||
+            video.seeking || video.error || video.buffered.length !== 1 ||
+            video.buffered.end(0) - video.currentTime < 1 ||
+            !watchStartAvailable(player.getPlayerResponse?.(), id) ||
+            !nextMatches(player, id) ) { return; }
+        beginRead(state);
+    };
+    const check = async state => {
+        try {
+            const { player, video, id } = state;
+            if ( !empty(state) || (!state.finished && skipCount() !== state.skips + 1) ) { return; }
+            const original = player.getPlayerResponse?.();
+            if ( !watchStartAvailable(original, id) ) { return; }
+            const prefs = selection(player, video);
+            const quality = player.getUserPlaybackQualityPreference?.();
+            if ( quality !== 'auto' && quality !== 'hd1080' ) { return; }
+            if ( !state.read ) { beginRead(state); }
+            const fresh = await state.read;
+            if ( !fresh || !empty(state) || prefs !== selection(player, video) ||
+                player.getPlayerResponse?.()?.streamingData?.serverAbrStreamingUrl !== original.streamingData.serverAbrStreamingUrl ||
+                !matchingWatchStart(original, fresh, id) ) { return; }
+            const next = player.getWatchNextResponse();
+            // Keep the same player, watch navigation and preferences. Recheck
+            // after the asynchronous read and disarm before calling the site.
+            if ( !empty(state) ) { return; }
+            cancel();
+            player.loadVideoByPlayerVars({
+                video_id: id, autoplay: 1, mute: video.muted ? 1 : 0,
+                raw_player_response: fresh, raw_watch_next_response: next,
+            });
+        } catch {
+            // Unsupported or changed players keep their own load. Never retry.
+        } finally {
+            if ( pending === state ) { cancel(); }
+        }
+    };
+    const interrupt = event => {
+        // The skip control can dispatch its own synthetic pointer sequence.
+        if ( event.isTrusted === false && event.type === 'pointerdown' ) { return; }
+        if ( pending ) { last = pending.id; }
+        cancel();
+    };
+    const observe = event => {
+        if ( !event.isTrusted ) { return; }
+        const video = event.target;
+        if ( video.tagName !== 'VIDEO' || !video.matches('video.html5-main-video') ) { return; }
+        const player = video.closest('#movie_player');
+        if ( !player || player !== doc.getElementById('movie_player') ) { return; }
+        const state = pending;
+        const name = event.type;
+        if ( state && (state.video !== video || state.player !== player) ) { cancel(); return; }
+        if ( state?.content ) {
+            if ( name !== 'timeupdate' || video.currentTime !== 0 || video.readyState || video.buffered.length ) { cancel(); }
+            return;
+        }
+        if ( adMode(player) ) {
+            if ( name === 'error' || name === 'seeking' || name === 'enterpictureinpicture' ) { cancel(); return; }
+            if ( state && name === 'emptied' ) {
+                state.released = state.advanced;
+                return;
+            }
+            if ( !video.currentSrc || video.playbackRate !== 16 || !video.muted ) { return; }
+            if ( state && state.ad === video.currentSrc && video.currentTime > 0 ) {
+                state.advanced = true;
+            }
+            if ( name === 'playing' || name === 'ratechange' ) {
+                if ( video.paused || video.ended || video.readyState < 2 || !available() || !visible(player) ) { return; }
+                const id = watchId();
+                if ( !id || (!state && id === last) || player.getVideoData?.()?.video_id !== id ) { return; }
+                if ( state ) {
+                    if ( state.id !== id ) { cancel(); return; }
+                    if ( state.ad !== video.currentSrc ) {
+                        if ( state.read ) { cancel(); return; }
+                        const completed = state.finished || state.released;
+                        state.ad = video.currentSrc;
+                        state.second = !!completed;
+                        state.advanced = video.currentTime > 0;
+                        state.finished = state.released = false;
+                        state.skips = skipCount();
+                        if ( completed ) { secondAd(state); }
+                    }
+                    return;
+                }
+                const controller = new win.AbortController();
+                pending = { id, video, player, controller, ad: video.currentSrc, skips: skipCount(),
+                    advanced: video.currentTime > 0,
+                    expiry: win.setTimeout(cancel, 20000) };
+                for ( const name of [ 'timeupdate', 'ended', 'pause', 'error', 'seeking', 'emptied',
+                    'loadstart', 'loadedmetadata', 'enterpictureinpicture' ] ) {
+                    doc.addEventListener(name, media, { signal: controller.signal, capture: true, passive: true });
+                }
+                for ( const type of [ 'pointerdown', 'touchstart', 'keydown', 'wheel', 'visibilitychange',
+                    'fullscreenchange', 'popstate', 'hashchange', 'yt-navigate-start' ] ) {
+                    win.addEventListener(type, interrupt, { signal: controller.signal, capture: true, passive: true });
+                }
+                return;
+            }
+            if ( state && state.ad === video.currentSrc &&
+                (name === 'pause' || name === 'ended' || name === 'timeupdate') &&
+                !video.seeking && !video.error && Number.isFinite(video.duration) &&
+                video.duration > 0 && Math.abs(video.duration - video.currentTime) <= 0.05 ) {
+                state.finished = true;
+            } else if ( state && name === 'pause' && !state.finished && skipCount() === state.skips ) {
+                interrupt(event);
+            }
+            return;
+        }
+        if ( name === 'playing' ) {
+            const id = watchId();
+            if ( id && player.getVideoData?.()?.video_id === id ) { last = id; }
+            cancel();
+        } else if ( state && name === 'emptied' && state.second && state.advanced &&
+            video.playbackRate === 1 && !video.seeking && !video.error ) {
+            // The player can remove its ad state and release the second
+            // source together. Still require a new, empty watch source.
+            state.finished = true;
+        } else if ( state && name === 'loadstart' ) {
+            if ( !video.currentSrc?.startsWith('blob:' + win.location.origin + '/') ||
+                video.currentSrc === state.ad ) { cancel(); return; }
+            state.content = video.currentSrc;
+            state.timer = win.setTimeout(() => check(state), 180);
+        } else if ( state && (name === 'loadedmetadata' || name === 'seeking' || name === 'error' ||
+            name === 'enterpictureinpicture' || (name === 'pause' && !video.ended)) ) {
+            cancel();
+        }
+    };
+    const media = event => {
+        try { observe(event); } catch { cancel(); }
+    };
+    for ( const name of [ 'playing', 'ratechange' ] ) {
+        doc.addEventListener(name, media, { capture: true, passive: true, signal: scope.signal });
+    }
+    return () => { cancel(); scope.abort(); };
+};
+
 const createController = env => {
     const win = env.window || env;
     const doc = env.document;
@@ -79,6 +413,7 @@ const createController = env => {
         Function.prototype.toString;
     const nativeAppendChild = win.Node?.prototype?.appendChild;
     let installed = false;
+    let stopWatchStart;
     const skipCallbacks = new WeakMap();
     const ownedListeners = [];
     let ownedHooks = [];
@@ -1205,6 +1540,8 @@ const createController = env => {
 
     const stop = () => {
         installed = false;
+        stopWatchStart?.();
+        stopWatchStart = undefined;
         stopSsapLoopCheck();
         for ( const { target, type, handler } of ownedListeners.splice(0) ) {
             target?.removeEventListener?.(type, handler);
@@ -1231,6 +1568,7 @@ const createController = env => {
         }));
         installed = true;
         installSkipControlBridge();
+        stopWatchStart = watchAdHandoff(win);
         installStorageResetLiteGuard();
         cleanupSuspiciousWebStorage();
         // YouTube now treats player-response ad metadata pruning as an

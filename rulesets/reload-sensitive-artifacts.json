@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "fingerprint": "c7bece79572445812c51438129a099bb13d8ab99eef30240f5a77891c99e1dae",
+  "fingerprint": "a019703efb82b21f87e3821ade088bd9479c2013e5a5e94c6496bc5bc85eb15f",
   "resources": {
     "/js/scripting/ad-reservation-selectors.js": "7d626c8ac63f84bb7ba856e6fe73f63e5b174f9ee0a68b38810ded881becfd00",
     "/js/scripting/ad-shell-styles.js": "e45a9e16e76b53b9e79ae6b7ded6703d6b6129908f70c4073fd19101c4a6da7c",
@@ -509,7 +509,7 @@
     "/js/scripting/youtube-ad-feedback.js": "b784b6c7f41ad5283b2de3f4c2ae643a8fc6f4951c9e7afd50727e1c1ecca0b8",
     "/js/scripting/youtube-ad-skip.js": "29613a86b62fce0a89ccdf21f3fdcd129db910ca6194f25177642f9f944305ed",
     "/js/scripting/youtube-entitlement-observer.js": "19017e2e0b73082304d2f6e0e43d7cc6713ec60a9d8b2f170c8dc41da63669e6",
-    "/js/scripting/youtube-player-guard.js": "500d09acb50113ab7363a34f0062b2fc6164a6821bfbb96269a726dc8e5d5745",
+    "/js/scripting/youtube-player-guard.js": "875822930af8a8d3d3029a56c168d6e748f201fce6e84b16b4d22eb812a60522",
     "/rulesets/scripting/scriptlet/isolated/adguard-mobile.js": "ac79e8102943ef3d69967f5a4668b3e8f1c3a3e90bb1591cb1b1a7bfd4320d46",
     "/rulesets/scripting/scriptlet/isolated/annoyances-cookies.js": "2cc659aa72f31c4735def35ea0fb737e3c1651528a82dfad7efad8e23920f192",
     "/rulesets/scripting/scriptlet/isolated/annoyances-notifications.js": "866c87f966ada6df7cec7585c6122c4617cd1cb28cfb7540729b369f3f7e1714",

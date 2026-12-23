@@ -1,3 +1,9 @@
+## YouTube startup checks for 0.1.29
+
+Compare against the unchanged build on the same browser profile and screen size. Include cold search clicks, direct links, one and two ads, native Skip, natural endings with no Skip button, a missing end event between ads and a prompt start. Record click and handoff times separately through the first visible frame. Check normal quality at frame zero, sustained audio and captions, volume, playback rate, the next video and saved settings on Auto and with a saved 1080p choice. Check continuous playback past the initial buffer and through a subsequent navigation.
+
+Verify that a duplicate lookup cannot occur. Exercise permission loss, pausing, input, tab changes, changed videos, missing APIs, timeouts, error responses and changes in track, quality or ad data. Confirm ordinary behavior for unaccelerated and ad-free starts, playlists, live videos, offsets, custom quality, constrained networks and background tabs. Compare later playback errors with an unchanged build and a clean browser. Require representative signed-in playback and long-session evidence before considering publication.
+
 ## Local candidate 0.1.25
 
 Compare the 50 bundled upstream lists, their indexes and shared scriptlets with Chromium `2026.1127.1828`. Exercise the optional Freestar redirect, normal and matching response headers on current and minimum Chromium, and scoped refresh notices for open tabs. Verify that the update preserves unsaved work and that YouTube remains excluded from the shared scriptlets.

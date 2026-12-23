@@ -1,3 +1,7 @@
+## Talon Defender 0.1.29
+
+Talon Defender can reduce the delay after accelerated pre-roll ads on desktop YouTube watch pages. It requires an eligible visible player, a matching response from the same watch page and a confirmed transition to an empty video. It skips playlists, live streams, explicit offsets, data-saving connections and unsupported player configurations. No new permissions, settings or external services are required. The behavior depends on YouTube’s current page format and player methods. A short start measurement alone cannot qualify a release.
+
 ## Local preview 0.1.27 (December 5, 2026)
 
 The December 6 revision uses enabled, site-specific cosmetic ad-container rules for manual hides in Optimal and Complete modes. CBC's header and ad-only feed sections collapse with their creatives. The hide button stays in its row above the ad as CBC loads or refreshes its advertisement label and creative.

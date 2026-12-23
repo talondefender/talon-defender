@@ -896,3 +896,431 @@ test('Native Skip bridge ignores unrelated, once-only and aborted listeners', as
   assert.equal(calls,0);
   controller.stop();
 });
+
+const sampleWatchId = 'TestClip012';
+const sampleWatchURL = youtubeOrigin + '/watch?v=' + sampleWatchId;
+
+function watchResponse(fresh) {
+  return {
+    playabilityStatus: {status: 'OK'},
+    videoDetails: {videoId: sampleWatchId, lengthSeconds: '122', isLiveContent: false},
+    streamingData: {
+      serverAbrStreamingUrl: fresh ? 'second' : 'initial',
+      adaptiveFormats: [
+        {width: 1920, height: 1080, fps: 30}, {width: 1280, height: 720, fps: 30},
+        {audioTrack: {id: 'en', audioIsDefault: true}},
+        {audioTrack: {id: 'fr', audioIsDefault: false}},
+      ],
+    },
+    playerConfig: {audioConfig: {}},
+    captions: {playerCaptionsTracklistRenderer: {captionTracks: [{vssId: 'en', languageCode: 'en'}]}},
+    adPlacements: [{adPlacementRenderer: {
+      config: {adPlacementConfig: {kind: 'AD_PLACEMENT_KIND_START'}},
+      renderer: {clientForecastingAdRenderer: {}},
+    }}],
+    adSlots: fresh ? [] : [{assigned: true}],
+    playerAds: [{playerLegacyDesktopWatchAdsRenderer: {}}],
+  };
+}
+
+async function watchHarness(options = {}) {
+  const listeners = new Map(), timers = new Map(), requests = [], calls = [];
+  let seq = 0;
+  const add = (type, fn, opts) => {
+    if (!listeners.has(type)) listeners.set(type, new Set());
+    listeners.get(type).add(fn);
+    opts?.signal?.addEventListener('abort', () => listeners.get(type).delete(fn), {once: true});
+  };
+  const remove = (type, fn) => listeners.get(type)?.delete(fn);
+  const attrs = {'data-talon-youtube-guard-main': 'installed', 'data-talon-youtube-ad-skip': 'running'};
+  const initial = watchResponse(false), fresh = watchResponse(true);
+  const state = {ad: true, id: sampleWatchId, quality: 'auto', inline: false, active: true};
+  const next = {currentVideoEndpoint: {watchEndpoint: {videoId: sampleWatchId}}};
+  const progress = {allowSeeking: true, loaded: 0, current: 0, clipStart: 0, seekableStart: 0};
+  const player = {
+    isConnected: true, matches: () => state.ad, classList: {contains: k => k === 'buffering-mode'},
+    getVideoData: () => ({video_id: state.id}), getProgressState: () => progress,
+    getPlayerResponse: () => initial, getWatchNextResponse: () => next,
+    getCurrentTime: () => video.currentTime, getPlayerState: () => -1,
+    getPlaybackRate: () => video.playbackRate, isMuted: () => video.muted,
+    getPreferredQuality: () => 'auto', getUserPlaybackQualityPreference: () => state.quality,
+    isInline: () => state.inline, getPlaylistId: () => null,
+    querySelector: selector => selector.startsWith('video') ? video : null,
+    querySelectorAll: () => [video], loadVideoByPlayerVars: x => calls.push(x),
+  };
+  const video = {
+    tagName: 'VIDEO', matches: () => true, closest: () => player, isConnected: true,
+    currentSrc: 'blob:' + youtubeOrigin + '/ad', duration: 15, currentTime: 0, readyState: 4,
+    muted: true, volume: 0.75, playbackRate: 16, buffered: {length: 1},
+    paused: false, ended: false, seeking: false, error: null,
+  };
+  const doc = {
+    visibilityState: 'visible', addEventListener: add, removeEventListener: remove,
+    querySelector: () => null, getElementById: () => state.active ? player : null,
+    documentElement: {getAttribute: key => attrs[key] ?? null, setAttribute: (key,value) => {attrs[key]=value;}},
+  };
+  let complete;
+  const hold = new Promise(resolve => { complete = resolve; });
+  const contextOptions = {
+    document: doc, addEventListener: add, removeEventListener: remove,
+    TextDecoder, AbortController, navigator: {onLine: true, connection: {}},
+    location: new URL(sampleWatchURL),
+    setTimeout(fn, ms) { timers.set(++seq,{fn,ms}); return seq; },
+    clearTimeout: id => timers.delete(id),
+    async fetch(url, opts) {
+      requests.push({url, opts});
+      if (options.hold) await hold;
+      if (options.error) throw new Error('offline');
+      const text = options.html ?? ('<html><script nonce="demo">var ytInitialPlayerResponse = ' +
+        JSON.stringify(fresh) + ';<\/script><h1>not part of the data</h1></html>');
+      const bytes = new TextEncoder().encode(text);
+      let pos = 0;
+      return {
+        url, status: 200, redirected: false,
+        headers: new Headers({'content-type':'text/html; charset=UTF-8'}),
+        body: new ReadableStream({pull(c) {
+          if (pos >= bytes.length) { c.close(); return; }
+          const end = Math.min(pos + (options.chunk || 199),bytes.length);
+          c.enqueue(bytes.slice(pos, end)); pos = end;
+        }}),
+        ...options.response,
+      };
+    },
+  };
+  const {context: win, controller} = await createController(contextOptions);
+  win.top = options.frame ? {} : win;
+  assert.equal(controller.install(), true);
+  attrs['data-talon-youtube-guard-main'] = 'installed';
+  const emit = (type, trusted = true) => {
+    for (const fn of [...listeners.get(type) || []]) fn({type, target:video, isTrusted:trusted});
+  };
+  const fire = ms => {
+    for (const [id, timer] of [...timers]) {
+      if (timer.ms === ms) { timers.delete(id); timer.fn(); }
+    }
+  };
+  const arm = (trusted = true) => emit('playing', trusted);
+  const finish = (kind = 'skip') => {
+    if (kind === 'skip') attrs['data-talon-youtube-skip-activations'] = '1';
+    if (kind === 'end') {
+      video.currentTime = video.duration; video.paused = true; video.ended = true;
+      emit('pause');
+    }
+    state.ad = false;
+    Object.assign(video, {currentSrc:'blob:' + youtubeOrigin + '/movie', currentTime:0, duration:NaN,
+      playbackRate:1, readyState:0, muted:false, buffered:{length:0}, paused:false, ended:false});
+    emit('loadstart');
+  };
+  const check = async () => { fire(180); await new Promise(resolve => setImmediate(resolve)); };
+  const settle = async () => { complete(); await new Promise(resolve => setImmediate(resolve)); };
+  return {win, doc, controller, video, player, state, attrs, next, initial, fresh, progress,
+    requests, calls, emit, arm, finish, fire, check, settle};
+}
+
+for (const kind of ['skip', 'end']) {
+  test('Watch startup uses the original player once after ' + kind, async () => {
+    const h = await watchHarness({chunk:7});
+    h.fresh.videoDetails.title = 'Braces { } and escaped "quotes" · 日本語';
+    h.arm();
+    h.finish(kind);
+    await h.check();
+    assert.equal(h.requests.length, 1);
+    const {url, opts} = h.requests[0];
+    assert.equal(url, sampleWatchURL);
+    assert.equal(opts.mode, 'same-origin');
+    assert.equal(opts.redirect, 'error');
+    assert.equal(opts.referrerPolicy, 'no-referrer');
+    assert.equal(opts.cache, 'no-store');
+    assert.equal(opts.priority, 'low');
+    assert.equal(h.calls.length, 1);
+    const args = h.calls[0];
+    assert.equal(args.video_id, sampleWatchId);
+    assert.equal(args.mute, 0);
+    assert.equal(args.raw_watch_next_response, h.next);
+    assert.deepEqual(JSON.parse(JSON.stringify(args.raw_player_response)), h.fresh);
+    assert.deepEqual(h.initial, watchResponse(false));
+    assert.equal(h.video.currentTime,0);
+    assert.equal(h.video.playbackRate,1);
+    h.state.ad = true;
+    Object.assign(h.video,{currentSrc:'blob:'+youtubeOrigin+'/another',muted:true,playbackRate:16,readyState:4});
+    h.arm();
+    h.finish();
+    await h.check();
+    assert.equal(h.calls.length,1);
+    assert.equal(h.requests.length,1);
+  });
+}
+
+function secondAd(h, kind = 'finished', buffer = 10) {
+  h.video.currentTime = 0.25;
+  h.arm();
+  if (kind === 'finished') {
+    h.video.currentTime=h.video.duration;
+    h.emit('timeupdate');
+  }
+  if (kind !== 'unconfirmed') {
+    h.video.currentSrc='';
+    h.emit('emptied');
+  }
+  Object.assign(h.video,{currentTime:0,currentSrc:'blob:'+youtubeOrigin+'/second',
+    buffered:{length:1,end:()=>buffer}});
+  h.emit('playing');
+}
+
+test('Watch startup can read during a second accelerated ad but only acts after confirmed handoff', async () => {
+  for (const previous of ['finished','released']) {
+    for (const transition of ['skip','end','none']) {
+      const h=await watchHarness({chunk:3});
+      secondAd(h,previous);
+      h.emit('playing');
+      await h.settle();
+      assert.equal(h.requests.length,1,previous);
+      assert.equal(h.calls.length,0);
+      h.emit('pointerdown',false);
+      h.finish(transition);
+      assert.equal(h.calls.length,0);
+      await h.check();
+      assert.equal(h.requests.length,1);
+      assert.equal(h.calls.length,Number(transition!=='none'));
+    }
+  }
+});
+
+test('The site can finish the second ad by releasing its source without an ended event',async()=>{
+  for (const mode of ['released','sameRate','noProgress','firstAd','pause','error','seek','noSource']) {
+    const h=await watchHarness();
+    if (mode==='firstAd') h.arm();
+    else secondAd(h,'released');
+    if (mode!=='noProgress') {
+      h.video.currentTime=1;
+      h.emit('timeupdate');
+    }
+    h.state.ad=false;
+    if (mode==='pause') h.emit('pause');
+    if (mode==='error') h.emit('error');
+    if (mode==='seek') h.emit('seeking');
+    if (mode!=='sameRate') h.video.playbackRate=1;
+    h.video.currentSrc='';
+    h.emit('emptied');
+    h.finish('none');
+    if (mode==='noSource') h.video.currentSrc='';
+    await h.check();
+    assert.equal(h.calls.length,Number(mode==='released'),mode);
+  }
+});
+
+test('A finished read survives the network timeout and still expires with the opening', async () => {
+  for (const end of [2200,20000]) {
+    const h=await watchHarness();
+    secondAd(h);
+    await h.settle();
+    h.fire(end);
+    assert.equal(h.requests[0].opts.signal.aborted,end===20000);
+    h.finish('end');
+    await h.check();
+    assert.equal(h.calls.length,Number(end===2200));
+    assert.equal(h.requests.length,1);
+  }
+});
+
+test('Watch startup waits for the real transition if the first ad or buffer is uncertain', async () => {
+  for (const [kind,buffer] of [['unconfirmed',10],['finished',0.5]]) {
+    const h=await watchHarness();
+    secondAd(h,kind,buffer);
+    assert.equal(h.requests.length,0);
+    h.finish();
+    await h.check();
+    assert.equal(h.requests.length,1);
+    assert.equal(h.calls.length,1);
+  }
+});
+
+test('Watch startup cancels speculative work on a third ad, early progress, interruption or expiry', async () => {
+  for (const event of ['third','progress','noSkip','pause','keydown','pointerdown','yt-navigate-start',
+    'visibilitychange','stop','timeout','error','seeking','enterpictureinpicture']) {
+    const h=await watchHarness({hold:true});
+    secondAd(h);
+    assert.equal(h.requests.length,1);
+    if (event==='third') {
+      h.video.currentSrc='blob:'+youtubeOrigin+'/third';
+      h.emit('playing');
+    } else if (event==='progress') {
+      h.finish();
+      h.emit('loadedmetadata');
+    } else if (event==='timeout') h.fire(2200);
+    else if (event==='stop') h.controller.stop();
+    else if (event!=='noSkip') h.emit(event);
+    if (event!=='progress') h.finish(event==='noSkip'?'none':'skip');
+    await h.check();
+    await h.settle();
+    assert.equal(h.requests[0].opts.signal.aborted,true,event);
+    assert.equal(h.calls.length,0,event);
+    assert.equal(h.requests.length,1,event);
+  }
+});
+
+test('Watch startup cannot rearm on a later ad after a user interruption',async()=>{
+  const h=await watchHarness();
+  h.arm();
+  h.emit('keydown');
+  secondAd(h);
+  h.finish();
+  await h.check();
+  assert.equal(h.requests.length,0);
+  assert.equal(h.calls.length,0);
+});
+
+test('Watch startup yields to prompt media and explicit controls', async () => {
+  for (const type of ['loadedmetadata','playing','pause','seeking','error','emptied','loadstart',
+    'pointerdown','keydown','visibilitychange','fullscreenchange','touchstart','wheel',
+    'yt-navigate-start','popstate','hashchange','enterpictureinpicture','pagehide']) {
+    const h = await watchHarness();
+    h.arm();
+    h.finish();
+    h.emit(type);
+    await h.check();
+    assert.equal(h.requests.length,0,type);
+    assert.equal(h.calls.length,0,type);
+  }
+});
+
+test('Watch startup leaves unconfirmed transitions, special URLs and unsupported players alone', async () => {
+  const cases = {
+    hidden:h=>{h.doc.visibilityState='hidden';},
+    hiddenPlayer:h=>{h.player.hidden=true;},
+    invisible:h=>{h.player.checkVisibility=()=>false;},
+    inert:h=>{h.player.inert=true;},
+    offline:h=>{h.win.navigator.onLine=false;},
+    limited:h=>{h.win.navigator.connection.effectiveType='3g';},
+    dataSaver:h=>{h.win.navigator.connection.saveData=true;},
+    embedded:h=>{h.state.inline=true;},
+    playlist:h=>{h.win.location.search+='&list=demo';},
+    offset:h=>{h.win.location.search+='&t=20';},
+    duplicate:h=>{h.win.location.search+='&v='+sampleWatchId;},
+    clip:h=>{h.win.location.pathname='/clip/片段';},
+    existingProgress:h=>{h.progress.current=5;},
+    changedTitle:h=>{h.state.id='OtherClip01';},
+    extraMedia:h=>{h.player.querySelectorAll=()=>[h.video,h.video];},
+    noPlayer:h=>{h.state.active=false;},
+    missingAPI:h=>{delete h.player.loadVideoByPlayerVars;},
+    expired:h=>{h.attrs['data-talon-youtube-ad-skip']='stopped';},
+    ineligible:h=>{h.attrs['data-talon-youtube-guard-main']='stopped';},
+    speed:h=>{h.video.playbackRate=1.25;},
+    manualQuality:h=>{h.state.quality='small';},
+    live:h=>{h.initial.videoDetails.isLiveContent=true;},
+    private:h=>{h.initial.videoDetails.isPrivate=true;},
+    paid:h=>{h.initial.streamingData.licenseInfos=[{}];},
+    blocked:h=>{h.initial.playabilityStatus.status='UNPLAYABLE';},
+    suspended:h=>{h.video.paused=true;},
+    buffered:h=>{h.video.buffered.length=1;},
+    prompt:h=>{h.video.readyState=2;},
+    seeking:h=>{h.video.seeking=true;},
+    error:h=>{h.video.error={};},
+  };
+  for (const [why,change] of Object.entries(cases)) {
+    for (const late of [false,true]) {
+      const h = await watchHarness({hold:true});
+      h.arm();h.finish();
+      if (late) await h.check();
+      change(h);
+      if (!late) await h.check();
+      await h.settle();
+      assert.equal(h.requests.length,late?1:0,why);
+      assert.equal(h.calls.length,0,why+' changed during read '+late);
+    }
+  }
+  for (const type of ['frame','untrusted','missing-end','normal-rate','not-muted','mid-roll']) {
+    const h = await watchHarness({frame:type==='frame'});
+    if (type==='normal-rate') h.video.playbackRate=1;
+    if (type==='not-muted') h.video.muted=false;
+    if (type==='mid-roll') { h.state.ad=false;h.emit('playing');h.state.ad=true; }
+    h.arm(type!=='untrusted');h.finish(type==='missing-end'?'none':'skip');
+    await h.check();
+    assert.equal(h.requests.length,0,type);
+  }
+});
+
+test('Watch startup keeps native loading on mismatches in content, quality, captions, audio or navigation', async () => {
+  const cases = {
+    title:h=>{h.fresh.videoDetails.videoId='OtherClip01';},
+    live:h=>{h.fresh.videoDetails.isLiveContent=true;},
+    notReady:h=>{h.fresh.playabilityStatus.status='LOGIN_REQUIRED';},
+    newAd:h=>{h.fresh.adSlots.push({assigned:true});},
+    assignment:h=>{h.fresh.adPlacements[0].adPlacementRenderer.renderer={ad:{}};},
+    unfamiliar:h=>{h.fresh.playerAds=[{ad:{}}];},
+    extraAssignment:h=>{h.fresh.playerAds[0].anotherAd={};},
+    unknownSlots:h=>{h.fresh.adSlots=null;},
+    invalidPlacements:h=>{h.fresh.adPlacements={};},
+    noAudio:h=>{delete h.fresh.playerConfig.audioConfig;},
+    offset:h=>{h.fresh.playerConfig.playbackStartConfig={startSeconds:15};},
+    length:h=>{h.fresh.videoDetails.lengthSeconds='115';},
+    sameStream:h=>{h.fresh.streamingData.serverAbrStreamingUrl='initial';},
+    fewerSizes:h=>{h.fresh.streamingData.adaptiveFormats.shift();},
+    differentFPS:h=>{h.fresh.streamingData.adaptiveFormats[0].fps=24;},
+    codec:h=>{h.fresh.streamingData.adaptiveFormats[0].mimeType='video/webm';},
+    color:h=>{h.fresh.streamingData.adaptiveFormats[0].colorInfo={transferCharacteristics:'HDR'};},
+    channels:h=>{h.fresh.streamingData.adaptiveFormats[2].audioChannels=1;},
+    sampleRate:h=>{h.fresh.streamingData.adaptiveFormats[2].audioSampleRate='44100';},
+    noSound:h=>{h.fresh.streamingData.adaptiveFormats.length=2;},
+    timestamp:h=>{h.fresh.playerConfig.playbackStartConfig={startTimeMs:3000};},
+    invalidOffset:h=>{h.fresh.playerConfig.playbackStartConfig={startSeconds:'unknown'};},
+    playlistEndpoint:h=>{h.next.currentVideoEndpoint.watchEndpoint.playlistId='queue';},
+    resumeEndpoint:h=>{h.next.currentVideoEndpoint.watchEndpoint.startTimeSeconds=25;},
+    missingVoice:h=>{h.fresh.streamingData.adaptiveFormats.pop();},
+    differentDefault:h=>{h.fresh.streamingData.adaptiveFormats[2].audioTrack.audioIsDefault=false;},
+    missingCC:h=>{delete h.fresh.captions;},
+    endscreens:h=>{h.fresh.endscreen={};},
+    volume:h=>{h.video.volume=0.5;},
+    mute:h=>{h.video.muted=true;},
+    quality:h=>{h.state.quality='hd1080';},
+    next:h=>{h.next.currentVideoEndpoint.watchEndpoint.videoId='OtherClip01';},
+    changedSource:h=>{h.video.currentSrc+='-new';},
+    url:h=>{h.win.location.search='?v=OtherClip01';},
+    detach:h=>{h.video.isConnected=false;},
+  };
+  for (const [why,change] of Object.entries(cases)) {
+    const h = await watchHarness({hold:true});
+    h.arm();h.finish('end');await h.check();
+    assert.equal(h.requests.length,1);
+    change(h);
+    await h.settle();assert.equal(h.calls.length,0,why);
+    assert.equal(h.requests[0].opts.signal.aborted,true);
+  }
+});
+
+test('Watch startup rejects unreadable, oversized, redirected and non-data responses', async () => {
+  for (const options of [
+    {error:true}, {response:{redirected:true}}, {response:{url:sampleWatchURL+'&extra'}},
+    {response:{status:403}}, {response:{status:429}}, {response:{body:null}},
+    {response:{headers:new Headers({'content-type':'application/json'})}},
+    {response:{headers:new Headers({'content-type':'text/html','content-length':'2097153'})}},
+    {html:'<script>var ytInitialPlayerResponse = {not valid}</script>'},
+    {html:'<script>var ytInitialPlayerResponse = {"partial":'},
+    {html:'<script>var ytInitialPlayerResponse = {"a":"'+ 'x'.repeat(2097152), chunk:65536},
+    {html:'<script>var ytInitialPlayerResponse = window.unknown()</script>'},
+  ]) {
+    const h = await watchHarness(options);
+    h.arm();h.finish();await h.check();
+    assert.equal(h.calls.length,0);
+    assert.equal(h.requests.length,1);
+    assert.equal(h.requests[0].opts.signal.aborted,true);
+  }
+});
+
+test('Watch startup stops work during a pending read and ignores late completions', async () => {
+  for (const type of ['loadedmetadata','playing','pause','seeking','error','emptied','loadstart',
+    'pointerdown','keydown','visibilitychange','fullscreenchange','touchstart','wheel',
+    'yt-navigate-start','popstate','hashchange','enterpictureinpicture','pagehide','timeout','stop']) {
+    const h = await watchHarness({hold:true});
+    h.arm();
+    h.finish();
+    await h.check();
+    assert.equal(h.requests.length,1);
+    if (type==='stop') h.controller.stop();
+    else if (type==='timeout') h.fire(2200);
+    else h.emit(type);
+    assert.equal(h.requests[0].opts.signal.aborted,true,type);
+    await h.settle();
+    assert.equal(h.calls.length,0,type);
+  }
+});

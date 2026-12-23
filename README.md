@@ -74,6 +74,12 @@ GitHub rule:
 - use `GITHUB_PUBLISHING.md` for the public push and tag workflow
 - public tests are limited to the explicit release-gate `.test.js` files only
 
+## YouTube playback after pre-roll ads
+
+After an accelerated pre-roll, Talon Defender checks whether the selected watch video is still unstarted at time zero with no media buffered. A single low-priority request for that same YouTube watch page can start during a second accelerated ad or after the handoff. The request stays on the same origin, uses the browser’s existing session and stops after 2.2 seconds or 2 MiB of decoded input. Talon Defender reads the player JSON without executing page code or storing the response.
+
+The existing player can use that response only when the selected video, duration, available resolutions, frame rates, audio tracks and captions match. The original watch navigation is retained. Talon Defender leaves quality selection to the player and preserves the viewer's playback position. Playback progress, navigation, viewer input or policy shutdown cancels pending work. Unsupported situations retain the site’s ordinary behavior and may still have a delay.
+
 ## Activation after purchase
 
 The local banner experiment gives expired users a small “Hide this ad” button on each recognized display ad, including reserved and late-loading slots. Hiding a slot collapses its dedicated layout wrapper until refresh. Every third successful manual hide across sites shows a dismissible message beside the collapsed slot with a link to Talon's localized checkout. The browser stores only the count toward the next message. Private browsing, Allowed Sites, YouTube, Talon pages and active paid or trial licenses are excluded.
