@@ -447,7 +447,10 @@ js/scripting/banner-preview.js
 js/scripting/ad-reservation-selectors.js
 js/scripting/youtube-ad-feedback.js
 js/scripting/youtube-entitlement-observer.js
+js/scripting/youtube-native-skip.js
 js/scripting/youtube-player-guard.js
+js/scripting/youtube-review.js
+js/scripting/youtube-skip-controls.js
 js/scripting/scriptlet-token/annoyances-cookies.abort-current-script.js
 js/scripting/scriptlet-token/annoyances-cookies.abort-on-property-read.js
 js/scripting/scriptlet-token/annoyances-cookies.abort-on-property-write.js
@@ -1447,6 +1450,8 @@ web_accessible_resources/sensors-analytics.js
 js/community-fetch.js
 js/community-sync-coordinator.js
 js/youtube-registration.js
+js/youtube-daily-skip.js
+js/youtube-review-policy.js
 scripts/archive-entry-hashes.ps1
 scripts/install-current-chrome.ps1
 scripts/install-minimum-chrome.ps1

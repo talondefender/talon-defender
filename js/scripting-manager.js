@@ -442,6 +442,9 @@ const normalizeRegisteredContentScripts = registered => {
 };
 
 const reconcileContentScript = (context, directive) => {
+    if (context.pausedSites?.length) {
+        pushExactExcludeMatches(directive.excludeMatches ??= [], context.pausedSites);
+    }
     const registered = context.before.get(directive.id);
     context.before.delete(directive.id);
     if ( registered === undefined ) {
@@ -791,7 +794,7 @@ function registerRemoteScriptlets(context, scriptletDetails) {
         const id = `remote-scriptlet.${world.toLowerCase()}.${baseId}`;
         const registered = before.get(id);
 
-        const excludeMatches = [];
+        const excludeMatches = exactMatchesFromHostnames(context.pausedSites);
         let targetHostnames = [];
         if ( hasBroadHostPermission ) {
             excludeMatches.push(...permissionRevokedMatches);
@@ -1034,13 +1037,15 @@ function registerYouTubeLane(context, baseId, files, world) {
 function registerYouTubeAdSkip(context) {
     registerYouTubeLane(context, TALON_YOUTUBE_AD_SKIP_ID, [
         '/js/scripting/breakage-guard.js',
-        '/js/scripting/youtube-ad-feedback.js', TALON_YOUTUBE_AD_SKIP_PATH,
+        '/js/scripting/youtube-ad-feedback.js',
+        '/js/scripting/youtube-review.js', '/js/scripting/youtube-skip-controls.js',
+        TALON_YOUTUBE_AD_SKIP_PATH,
     ]);
 }
 
 function registerYouTubePlayerGuard(context) {
     registerYouTubeLane(context, TALON_YOUTUBE_PLAYER_GUARD_ID, [
-        TALON_YOUTUBE_PLAYER_GUARD_PATH,
+        '/js/scripting/youtube-native-skip.js', TALON_YOUTUBE_PLAYER_GUARD_PATH,
     ], 'MAIN');
 }
 
@@ -1131,6 +1136,7 @@ function registerRemoteCosmetics(context) {
         subsystemSuppressionHostnames?.remoteCosmetics
     );
 
+    pushExactExcludeMatches(excludeMatches, context.pausedSites);
     const registeredGlobal = before.get('remote-cosmetics-global');
     before.delete('remote-cosmetics-global'); // Important!
     const registeredHost = before.get('remote-cosmetics-host');
@@ -1372,6 +1378,7 @@ const buildInjectablesRegistrationPlan = async () => {
     const toAdd = [], toRemove = [];
     const context = {
         filteringModeDetails,
+        pausedSites: ut.pausedSiteExceptions(filteringModeDetails),
         rulesetsDetails,
         before,
         toAdd,

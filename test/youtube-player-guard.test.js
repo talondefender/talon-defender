@@ -110,6 +110,7 @@ function createHarness(overrides = {}) {
 async function createController(overrides = {}) {
   const source = await readSource('js/scripting/youtube-player-guard.js');
   const harness = createHarness(overrides);
+  vm.runInNewContext(await readSource('js/scripting/youtube-native-skip.js'), harness.context);
   vm.runInNewContext(source, harness.context);
   const controller = harness.context.__talonYoutubePlayerGuardCreateController(harness.context);
   return { ...harness, controller, source };
@@ -830,7 +831,7 @@ test('Native Skip callbacks work without changing DOM event trust and stop with 
   let visible = true;
   const player = {classList:{contains:()=>adShowing}};
   const button = Object.assign(new Target(), {
-    isConnected:true, matches:()=>true, closest:()=>player,
+    isConnected:true, matches:selector=>selector!==':disabled', closest:()=>player,
     getClientRects:()=>visible?[{}]:[], getAttribute:()=>null,
   });
   const { controller } = await createController({EventTarget:Target,MouseEvent:Mouse});
@@ -877,13 +878,145 @@ test('Native Skip callbacks work without changing DOM event trust and stop with 
   assert.equal(controller.activateSkipControl(request),false);
 });
 
+test('Native Skip honors listener removal while unclassified and during dispatch', async () => {
+  class Target { addEventListener() {} removeEventListener() {} }
+  const {controller} = await createController({EventTarget:Target, MouseEvent:class {}});
+  controller.install();
+  const player = {classList:{contains:()=>true}};
+  let classified = true;
+  const button = Object.assign(new Target(), {matches:selector=>selector!==':disabled' && classified, closest:()=>player,
+    getAttribute:()=>null, getClientRects:()=>[{}]});
+  const calls = [];
+  const stale = () => calls.push('stale');
+  const later = () => calls.push('later');
+  button.addEventListener('click', stale, true);
+  classified = false;
+  button.removeEventListener('click', stale, {capture:true});
+  classified = true;
+  button.addEventListener('click', () => {
+    calls.push('current');
+    button.removeEventListener('click', later);
+    button.addEventListener('click', later);
+  });
+  button.addEventListener('click', later);
+  assert.equal(controller.activateSkipControl({target:button}), true);
+  assert.deepEqual(calls, ['current']);
+  controller.stop();
+});
+
+test('badge-only native Skip requires a visible badge and positive clock in the same player', async () => {
+  class Target { addEventListener() {} removeEventListener() {} }
+  class Mouse {}
+  const {controller} = await createController({EventTarget:Target, MouseEvent:Mouse});
+  controller.install();
+  const player = {classList:{contains:()=>false}};
+  const marker = {isConnected:true,closest:selector=>selector.includes('movie_player')?player:null,
+    getClientRects:()=>[{width:50,height:20}]};
+  const clock = {...marker,textContent:'0:21'};
+  player.querySelectorAll = selector => selector === '.ytp-ad-badge' ? [marker] : [clock];
+  const button = Object.assign(new Target(), {matches:s=>s!==':disabled',
+    closest:s=>s.includes('movie_player')?player:null,getAttribute:()=>null,getClientRects:()=>[{}]});
+  let calls = 0;
+  button.addEventListener('click',()=>calls++);
+  const click = () => controller.activateSkipControl({target:button});
+  assert.equal(click(), true);
+  marker.hidden = true;
+  assert.equal(click(), false);
+  marker.hidden = false;
+  clock.textContent = '0:00';
+  assert.equal(click(), false);
+  clock.textContent = '1:42';
+  clock.closest = () => ({});
+  assert.equal(click(), false);
+  clock.closest = marker.closest;
+  clock.getClientRects = () => [];
+  assert.equal(click(), false);
+  assert.equal(calls, 1);
+  controller.stop();
+});
+
+test('native Skip respects disabled fieldsets, capture order and immediate cancellation', async () => {
+  class Target { addEventListener() {} removeEventListener() {} }
+  class Mouse {
+    stopPropagation() { this.cancelBubble = true; }
+    stopImmediatePropagation() { this.stopPropagation(); }
+  }
+  const {controller} = await createController({EventTarget:Target, MouseEvent:Mouse});
+  controller.install();
+  const player = {classList:{contains:()=>true}};
+  for (const mode of ['disabled','cancel','capture','capture cancel','ordinary','propagation']) {
+    const button = Object.assign(new Target(), {matches:s=>s!==':disabled'||mode==='disabled',
+      closest:()=>player, getAttribute:()=>null, getClientRects:()=>[{}]});
+    const calls = [];
+    const guard = event => {
+      calls.push('guard');
+      if (mode.includes('cancel')) event.stopImmediatePropagation();
+      if (mode === 'propagation') event.stopPropagation();
+    };
+    if (!mode.startsWith('capture')) button.addEventListener('click',guard);
+    button.addEventListener('click',()=>calls.push('advance'));
+    if (mode.startsWith('capture')) button.addEventListener('click',guard,{capture:true});
+    const accepted = controller.activateSkipControl({target:button});
+    assert.equal(accepted, mode !== 'disabled', mode);
+    assert.deepEqual(calls, mode === 'disabled' ? [] :
+      mode.includes('cancel') ? ['guard'] : ['guard','advance'], mode);
+  }
+  controller.stop();
+});
+
+test('native Skip runs only after capture reaches the target and never retries a canceled dispatch', async () => {
+  class Mouse {
+    stopImmediatePropagation() { this.stopped = true; }
+  }
+  class Target {
+    addEventListener(type, fn, capture) {
+      if (type === 'click' && capture === true) this.capture = fn;
+    }
+    removeEventListener(type, fn) {
+      if (this.capture === fn) this.capture = undefined;
+    }
+    dispatchEvent(event) {
+      this.parent.capture?.(event);
+      if (!event.stopped) this.capture?.(event);
+      if (!event.stopped) this.action(event);
+    }
+  }
+  const {controller} = await createController({EventTarget:Target, MouseEvent:Mouse});
+  controller.install();
+  try {
+    for (const kind of ['once','ancestor','property','observer','removed','target']) {
+      const parent = new Target();
+      const player = {classList:{contains:()=>true}};
+      const calls = [];
+      const button = Object.assign(new Target(), {parent, matches:sel=>sel!==':disabled',closest:()=>player,
+        getAttribute:()=>null,getClientRects:()=>[{}],action:()=>calls.push('action')});
+      const guard = event => {
+        calls.push('capture');
+        if (kind !== 'observer') event.stopImmediatePropagation();
+      };
+      if (kind==='once') button.addEventListener('click', guard, {once:true});
+      if (kind==='property') button.onclick = guard;
+      if (kind==='target') button.addEventListener('click',guard,true);
+      if (['ancestor','observer','removed'].includes(kind)) parent.addEventListener('click',guard,true);
+      if (kind==='removed') parent.removeEventListener('click',guard,true);
+      button.addEventListener('click',button.action);
+      const result = controller.activateSkipControl({target:button});
+      const handled = ['observer','ancestor','removed'].includes(kind);
+      assert.equal(result,handled,kind);
+      assert.deepEqual(calls,kind==='ancestor'?['capture']:kind==='observer'?['capture','action']:
+        kind==='removed'?['action']:[],kind);
+      assert.equal(button.capture,kind==='target'?guard:undefined,'no temporary listener left on '+kind);
+    }
+  } finally {controller.stop();}
+});
+
 test('Native Skip bridge ignores unrelated, once-only and aborted listeners', async () => {
   class Target { addEventListener() {} removeEventListener() {} }
   class Mouse { constructor(type) { this.type=type; } }
   const { controller }=await createController({EventTarget:Target,MouseEvent:Mouse});
   controller.install();
   const player={classList:{contains:()=>true}};
-  const button=Object.assign(new Target(),{matches:()=>true,closest:()=>player,getAttribute:()=>null,getClientRects:()=>[{}]});
+  const button=Object.assign(new Target(),{matches:selector=>selector!==':disabled',closest:()=>player,getAttribute:()=>null,getClientRects:()=>[{}]});
   let calls=0;
   button.addEventListener('click',()=>calls++,{once:true});
   const signal={aborted:false};

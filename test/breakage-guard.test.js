@@ -178,6 +178,19 @@ test('breakage guard rejects selector syntax that can escape generated CSS', asy
   assert.equal(guard.isSafeMutationSelector('.ad-banner'), true);
 });
 
+test('a minimal YouTube player and its video container are primary content, not a sponsored slot', async () => {
+  const guard = await loadGuard({ hostname: 'www.youtube.com', pathname: '/watch' });
+  const player = new FakeElement();
+  const main = new FakeElement();
+  const wrapper = new FakeElement();
+  globalThis.document.getElementById = id => id === 'movie_player' ? player : null;
+  player.contains = node => node === main || node === wrapper;
+  wrapper.querySelector = selector => selector.includes('video.html5-main-video') ? main : null;
+  assert.equal(guard.isLikelyPrimaryContent(player), true);
+  assert.equal(guard.isLikelyPrimaryContent(wrapper), true);
+  assert.equal(guard.isLikelyPrimaryContent(new FakeElement()), false);
+});
+
 test('breakage guard bounds primary-content subtree classification and fails closed', async () => {
   let nodesRead = 0;
   const treeNodes = Array.from({ length: 700 }, () => new FakeElement());

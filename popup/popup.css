@@ -185,6 +185,23 @@ body {
   color: #94a3b8;
 }
 
+/* Reserve the final layout on a quick reopen. Only a slow first check
+   needs a message, and no cached protection claims are visible meanwhile. */
+.checking-protection .status-dot,
+.checking-protection .shield-container,
+.checking-protection .allowed-sites-status {
+  visibility: hidden;
+}
+
+.checking-protection .status-text {
+  animation: defer-status 180ms step-end;
+}
+
+@keyframes defer-status {
+  from { visibility: hidden; }
+  to { visibility: visible; }
+}
+
 .switch-toggle {
   appearance: none;
   background: transparent;
@@ -654,6 +671,36 @@ body {
 .allowed-sites-actions {
   display: flex;
   gap: 8px;
+}
+
+#siteScopeDialog {
+  width: min(380px, 85vw);
+  padding: 20px;
+  border: 1px solid #475569;
+  border-radius: 14px;
+  background: #172235;
+  color: #f8fafc;
+  font-size: 15px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+#siteScopeDialog::backdrop {
+  background: rgb(2 6 23 / 70%);
+}
+
+#siteScopeQuestion {
+  margin: 0 0 16px;
+}
+
+#siteScopeDialog button {
+  white-space: normal;
+  height: auto;
+}
+
+#siteScopeDialog button[value="enable"] {
+  color: #7dd3fc;
+  border-color: #38bdf8;
 }
 
 .allowed-sites-actions .site-action {
@@ -1208,9 +1255,24 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 8px 14px;
+  gap: 6px;
+  padding: 7px 10px;
 }
+
+.review-later, .review-dismiss {
+  appearance: none;
+  background: transparent;
+  color: #bde7ed;
+  border: none;
+  cursor: pointer;
+  padding: 3px;
+  font: 12px/1.25 "Segoe UI", sans-serif;
+  min-height: 28px;
+}
+.review-dismiss { font-size: 20px; min-width: 24px; }
+.review-later:hover, .review-dismiss:hover { color: #fff; }
+.review-card .review-star { width: 29px; font-size: 26px; }
+.review-card .review-stars { gap: 1px; }
 
 .review-prompt { margin: 0; }
 .review-copy {

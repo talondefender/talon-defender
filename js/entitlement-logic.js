@@ -4,7 +4,8 @@
 
 export const DEFAULT_TRIAL_PERIOD_MS = 7 * 24 * 60 * 60 * 1000;
 export const TRIAL_REMINDER_INITIAL_DELAY_MS = 2 * 60 * 1000;
-export const TRIAL_REMINDER_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+export const TRIAL_REMINDER_FOLLOW_UP_MS = 7 * 24 * 60 * 60 * 1000;
+export const TRIAL_REMINDER_INTERVAL_MS = 30 * 24 * 60 * 60 * 1000;
 export const ACTIVATION_TOKEN_MAX_LENGTH = 2048;
 export const ACTIVATION_TOKEN_DEVICE_LABEL_MAX_LENGTH = 128;
 
@@ -138,6 +139,15 @@ export const isHardDenyErrorCode = value => {
     return HARD_DENY_ERROR_CODES.includes(code);
 };
 
+// Follow the state selected by computeEntitlementState. Grace extends
+// existing paid access only. It never creates access by itself.
+export const accessEndMs = status => {
+    if ( status?.status === 'trial' ) { return normalizePositiveMs(status.trialEndMs) || 0; }
+    if ( status?.status !== 'paid' ) { return 0; }
+    const paid = normalizePositiveMs(status.entitledUntilMs);
+    return paid ? Math.max(paid, normalizePositiveMs(status.graceUntilMs) || 0) : 0;
+};
+
 export const shouldEnablePaywallForStatus = status => {
     return status?.status === 'expired';
 };
@@ -180,34 +190,29 @@ export async function runDurableEntitlementEffects({
     return result;
 }
 
-export const isTrialReminderOnCooldown = ({
-    now = Date.now(),
+// Only a confirmed initial opening opts into the one-week follow-up.
+// Older profiles have a timestamp but no phase, so use the longer interval.
+const trialReminderDue = ({
     lastShownMs = 0,
-    intervalMs = TRIAL_REMINDER_INTERVAL_MS,
-} = {}) => {
-    const shown = Number(lastShownMs) || 0;
-    if ( shown <= 0 ) { return false; }
-    return (now - shown) < intervalMs;
+    followUpPending = false,
+    intervalMs = followUpPending === true ? TRIAL_REMINDER_FOLLOW_UP_MS : TRIAL_REMINDER_INTERVAL_MS,
+}) => {
+    const shown = Number(lastShownMs);
+    return Number.isFinite(shown) && shown > 0 ? shown + intervalMs : 0;
 };
+
+export const isTrialReminderOnCooldown = ({ now = Date.now(), ...timing } = {}) =>
+    now < trialReminderDue(timing);
 
 export const getTrialReminderWhen = ({
     status,
     now = Date.now(),
-    lastShownMs = 0,
     initialDelayMs = TRIAL_REMINDER_INITIAL_DELAY_MS,
-    intervalMs = TRIAL_REMINDER_INTERVAL_MS,
+    ...timing
 } = {}) => {
     if ( status?.status !== 'expired' ) { return null; }
-
-    const shown = Number(lastShownMs) || 0;
-    let when = now + initialDelayMs;
-    if ( shown > 0 ) {
-        when = shown + intervalMs;
-    }
-    if ( Number.isFinite(when) === false || when <= now ) {
-        when = now + initialDelayMs;
-    }
-    return when;
+    const when = trialReminderDue(timing);
+    return Number.isFinite(when) && when > now ? when : now + initialDelayMs;
 };
 
 export const shouldRecordTrialReminderShown = openSucceeded => openSucceeded === true;

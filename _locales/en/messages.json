@@ -458,6 +458,31 @@
       }
     }
   },
+  "popupScopeCancel": {
+    "message": "Cancel"
+  },
+  "popupScopeAllowQuestion": {
+    "message": "Turn off protection for $DOMAIN$ and all its subdomains? They’ll stay on Allowed Sites when protection resumes.",
+    "placeholders": {
+      "domain": {
+        "content": "$1"
+      }
+    }
+  },
+  "popupScopeQuestion": {
+    "message": "Turn protection on for $DOMAIN$ and all its subdomains?",
+    "placeholders": {
+      "domain": {
+        "content": "$1"
+      }
+    }
+  },
+  "trialUnitLocale": {
+    "message": "en"
+  },
+  "subscriptionTrialLastMinute": {
+    "message": "Free protection ends in less than a minute."
+  },
   "subscriptionTrial": {
     "message": "Free protection ends in $REMAINING$.",
     "placeholders": {
@@ -542,6 +567,23 @@
   },
   "optionsAllowedSitesAddButton": {
     "message": "Add site"
+  },
+  "optionsAllowOnlyHost": {
+    "message": "Allow only $HOST$",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      }
+    }
+  },
+  "popupSiteExcluded": {
+    "message": "This site is always allowed"
+  },
+  "optionsSiteRequired": {
+    "message": "Enter one site address at a time, such as example.com."
+  },
+  "optionsAllowedSitesPaused": {
+    "message": "Protection is paused. Resume protection to add or remove sites."
   },
   "optionsAllowedSitesEmpty": {
     "message": "No sites added yet."
@@ -695,11 +737,44 @@
     "description": "Link label for reactivating expired protection, not reinstalling the extension or recovering files."
   },
   "youtubeAdFeedbackRestoreAria": {
-    "message": "Restore Talon Defender on the pricing page",
-    "description": "Accessible link label for reactivating protection on the pricing page."
+    "message": "Restore Talon Defender (view plans)",
+    "description": "Accessible link label for viewing plans after the trial ends."
   },
   "uiPartial": {
     "message": "Partially active"
+  },
+  "youtubeDailyReady": {
+    "message": "Want to skip this YouTube ad?"
+  },
+  "youtubeDailySkip": {
+    "message": "Skip Ad for Free"
+  },
+  "youtubeDailyUsed": {
+    "message": "You've used today's free ad skip. Reactivate your protection to skip YouTube ads automatically."
+  },
+  "youtubeDailyUpgrade": {
+    "message": "Skip Unlimited Ads"
+  },
+  "youtubeDailyClose": {
+    "message": "Dismiss"
+  },
+  "youtubeReviewBack": {
+    "message": "Back to your video!"
+  },
+  "youtubeReviewSkipped": {
+    "message": "Another ad skipped!"
+  },
+  "youtubeReviewShortened": {
+    "message": "Another ad shortened!"
+  },
+  "youtubeReviewQuestion": {
+    "message": "Support Talon Defender with a quick rating."
+  },
+  "youtubeReviewLater": {
+    "message": "Maybe later"
+  },
+  "youtubeReviewDismiss": {
+    "message": "Dismiss and never ask again"
   },
   "popupReviewPrompt": {
     "message": "Please Rate Talon Defender"

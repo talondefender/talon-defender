@@ -176,6 +176,16 @@ async function testBannerPreview(context, control, state) {
       const el = document.querySelector('.ad-wrapper');
       return el.hasAttribute('data-talon-banner-collapsed') && el.getBoundingClientRect().height === 0;
     });
+    // Publishers sometimes reuse a text node without replacing its containing label.
+    await wrapper.evaluate(el => el.insertAdjacentHTML('beforeend', '<span id="ad-label">Advertisement</span>'));
+    await page.waitForTimeout(150);
+    const label = page.locator('#ad-label');
+    assert(await label.isHidden(), 'an ordinary ad label should stay collapsed');
+    await label.evaluate(el => { el.firstChild.data = 'Publisher update'; });
+    await label.waitFor({ state: 'visible' });
+    assert(await frameLocator.isHidden(), 'revealing updated text also revealed the ad');
+    await label.evaluate(el => el.remove());
+    await wrapper.waitFor({ state:'hidden' });
     await wrapper.evaluate(el => el.replaceWith(el.cloneNode(true)));
     await page.locator('.ad-wrapper').evaluate(wrapper => {
       const story = document.createElement('p');
@@ -192,6 +202,14 @@ async function testBannerPreview(context, control, state) {
     await addBanner();
     await frameLocator.waitFor({ state:'hidden' });
     assert((await getLocalStorage(control, [key]))[key].hides === 1, 'ad rotation counted a second hide');
+    // A cached history entry keeps the same document. Recheck policy on
+    // restoration while keeping the viewer's manual hides until a reload.
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted:true})));
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true})));
+    await page.locator(buttonHost('#div-gpt-ad-lazy')).waitFor({state:'visible',timeout:5000});
+    assert(await frameLocator.isHidden(), 'restoring a cached document forgot its manual hide');
+    assert((await getLocalStorage(control, [key]))[key].hides === 1, 'restoring a hidden ad counted it twice');
+
     await page.locator('#div-gpt-ad-mixed p').evaluate(el => el.remove());
     await page.locator(buttonHost('#div-gpt-ad-mixed')).waitFor();
     assert(await page.locator(marker).count() === 2, 'multiple eligible slots did not get independent controls');
@@ -215,23 +233,54 @@ async function testBannerPreview(context, control, state) {
     assert(details.controls === 2 && details.dismiss && details.inFlow && details.logo?.endsWith('/icons/icon128.png') &&
       details.copy === 'Ad hidden. To hide ads automatically, activate Talon Defender.' &&
       details.name === 'activate Talon Defender' && details.rel.includes('noreferrer'), 'offer copy or link attributes invalid');
-    assert(details.href === 'https://talondefender.com/en/checkout/?source=banner_expired_overlay',
-      'banner activation link must open localized checkout with its overlay source');
-    await context.route(details.href, route => route.fulfill({contentType:'text/html', body:'<title>Checkout test</title>'}));
+    assert(details.href === 'https://talondefender.com/en/trial-expired/?source=banner_expired_overlay',
+      'banner activation link must open the localized trial page with its overlay source');
+    await context.route(details.href, route => route.fulfill({contentType:'text/html', body:'<title>Trial expired</title>'}));
     try {
       const newTab = page.waitForEvent('popup');
       await page.mouse.click(details.x, details.y);
-      const checkout = await newTab;
-      await checkout.waitForURL(details.href);
-      assert(await checkout.evaluate(() => document.referrer === ''), 'publisher was sent to checkout');
-      await checkout.close();
+      const landing = await newTab;
+      await landing.waitForURL(details.href);
+      assert(await landing.evaluate(() => document.referrer === ''), 'publisher was sent to the trial page');
+      await landing.close();
     } finally { await context.unroute(details.href); }
     await page.bringToFront();
-    for (const count of [1,2]) {
-      await open('banner-preview.test');
-      await hideAd();
-      await expectQuiet(count);
-    }
+    await open('banner-preview.test');
+    await hideAd();
+    const fourth = await expectQuiet(1);
+    assert(fourth.count === 4 && fourth.firstDay > 0, 'the offer reset review progress');
+    // Move this fixture to a second local date and isolate it from popup ratings.
+    const history = await getLocalStorage(control, ['youtubeReviewV1','popupReviewResponded']);
+    await control.evaluate(() => chrome.storage.local.remove(['youtubeReviewV1','popupReviewResponded']));
+    await setLocalStorage(control, { [key]: { ...fourth, firstDay: 20000101 } });
+    await open('banner-preview.test');
+    const beforeReview = (await below.boundingBox()).y;
+    await hideAd();
+    await waitCount(2);
+    const review = page.locator('[data-talon-banner-review]');
+    await review.waitFor({state:'visible',timeout:5000});
+    const reviewButtons = await control.evaluate(async id => {
+      const [row] = await chrome.scripting.executeScript({target:{tabId:id},func:() => {
+        const host = document.querySelector('[data-talon-banner-review]');
+        const root = chrome.dom.openOrClosedShadowRoot(host);
+        return Array.from(root.querySelectorAll('button'), b => {
+          const r = b.getBoundingClientRect();
+          return {x:r.left+r.width/2, y:r.top+r.height/2, label:b.ariaLabel || b.textContent};
+        });
+      }});
+      return row.result;
+    }, await getTabIdForUrl(control,page.url()));
+    assert(reviewButtons.length === 7 && reviewButtons[0].label.includes('1') &&
+      reviewButtons[5].label === 'Maybe later', 'banner review controls missing');
+    await page.mouse.click(reviewButtons[5].x, reviewButtons[5].y);
+    await review.waitFor({state:'detached',timeout:3000});
+    await waitFor('shared banner deferral', async () => {
+      const { youtubeReviewV1:r } = await getLocalStorage(control, ['youtubeReviewV1']);
+      return r?.after > Date.now()+13*86400000 && r.after <= Date.now()+14*86400000;
+    });
+    assert(beforeReview - (await below.boundingBox()).y >= 110, 'review left an empty ad reservation');
+    await control.evaluate(() => chrome.storage.local.remove(['youtubeReviewV1','popupReviewResponded']));
+    await setLocalStorage(control, history);
     await open('third-publisher.test');
     await visible.waitFor();
     assert(!await offer.count(), 'viewing the sixth ad displayed an offer before a hide');
@@ -254,6 +303,38 @@ async function testBannerPreview(context, control, state) {
     await page.keyboard.press('Escape');
     await offer.waitFor({ state:'detached' });
     assert(await page.evaluate(() => document.activeElement.hasAttribute('data-talon-hide-status')), 'Escape lost the reading position');
+
+    // Verify the activation message independently of the review card. Keep
+    // the pointer over it past the deadline, then let it dismiss itself.
+    await setLocalStorage(control, { [key]: { hides: 2 } });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await open('third-publisher.test');
+    await visible.waitFor();
+    const beforeTimeout = (await below.boundingBox()).y;
+    await hideAd();
+    await offer.waitFor();
+    await offer.hover({ position: { x: 12, y: 12 } });
+    await page.waitForTimeout(8400);
+    assert(await offer.evaluate(el => getComputedStyle(el).opacity === '1'),
+      'activation message faded while hovered');
+    await offer.evaluate(el => {
+      window.activationFade = {};
+      el.addEventListener('pointerleave', () => { window.activationFade.left = performance.now(); });
+      el.addEventListener('transitionrun', event => {
+        if (event.propertyName !== 'opacity') return;
+        window.activationFade.started = performance.now();
+        window.activationFade.duration = getComputedStyle(el).transitionDuration;
+      });
+    });
+    await page.mouse.move(1, 1);
+    await offer.waitFor({ state: 'detached', timeout: 12000 });
+    const fade = await page.evaluate(() => window.activationFade);
+    assert(fade.started - fade.left >= 7000 && fade.duration === '0.3s',
+      'activation message skipped its reading time or opacity transition');
+    assert(await frameLocator.isHidden() && beforeTimeout - (await below.boundingBox()).y >= 110,
+      'timed dismissal restored the banner or left a gap');
+    await waitCount(0);
+    await page.emulateMedia({ reducedMotion: null });
     await page.evaluate(() => {
       const widget = document.createElement('section');
       widget.id = 'mixed-widget';
@@ -285,6 +366,21 @@ async function testBannerPreview(context, control, state) {
     await page.mouse.click(closePoint.x, closePoint.y);
     await offer.waitFor({state:'detached'});
     assert(await page.locator('#sponsored-tile').isHidden(), 'dismissing the confirmation restored the ad');
+    const widget = page.locator('#mixed-widget');
+    const story = '<article id="widget-story"><a href="#news">Local news</a><button>Read more</button></article>';
+    await page.locator('#editorial-tile').evaluate((node, html) => { node.outerHTML = html; }, story);
+    await sleep(250);
+    assert(await widget.locator('#widget-story button').isVisible(), 'hiding a sponsored tile hid a publisher control');
+    await widget.locator('#widget-story').evaluate(node => node.remove());
+    await page.locator('#mixed-widget[data-talon-banner-collapsed]').waitFor({state:'attached',timeout:3000});
+    await widget.evaluate(node => node.append('Publisher headline'));
+    await widget.waitFor({state:'visible',timeout:3000});
+    await widget.evaluate(node => node.lastChild.remove());
+    await page.locator('#mixed-widget[data-talon-banner-collapsed]').waitFor({state:'attached',timeout:3000});
+    await widget.locator('.trc_rbox').evaluate((node, html) => node.insertAdjacentHTML('beforeend', html), story);
+    await widget.locator('#widget-story button').waitFor({state:'visible',timeout:3000});
+    assert(await widget.locator('#widget-story a').isVisible() && await page.locator('#sponsored-tile').isHidden(),
+      'a late story failed to reappear independently of the hidden ad');
     const layoutPage = await context.newPage();
     try {
       // This site is identified solely by its bundled cosmetic rule. Its two
@@ -384,6 +480,511 @@ async function testBannerPreview(context, control, state) {
       await section.locator('h2').waitFor({state:'visible'});
       assert(await section.locator('iframe').isHidden(), 'restoring a mixed section also restored its hidden creative');
 
+      // A full-size transparent layer must not receive the click intended
+      // for Hide. Change only the ancestor's eligibility between checks.
+      await layoutPage.route('https://banner-coverage.test/**', route => route.fulfill({
+        contentType:'text/html', body:'<main><section></section><h1>News</h1></main>',
+      }));
+      await layoutPage.goto('https://banner-coverage.test/');
+      const coverageTab = await getTabIdForUrl(control, layoutPage.url());
+      const branch = layoutPage.locator('section');
+      const hide = layoutPage.locator(marker);
+      for (const tile of [false, true]) {
+        await branch.evaluate((section, tile) => {
+          section.className = tile ? 'trc_rbox' : '';
+          section.innerHTML = tile
+            ? '<div class="videoCube syndicatedItem" style="width:360px;height:120px;position:relative">' +
+              '<a href="#sponsor" style="position:absolute;inset:0;z-index:10">Sponsored</a></div>'
+            : '<div id="div-gpt-ad-covered" style="position:fixed;bottom:0;left:0;width:100%;height:70px;overflow:hidden">' +
+              '<iframe id="google_ads_iframe_covered" style="position:absolute;inset:0;width:100%;height:100%;z-index:10"></iframe></div>';
+          const target = section.querySelector('a') || section.querySelector('iframe').contentWindow;
+          target.addEventListener('click', () => { section.dataset.adClicked = 'true'; });
+        }, tile);
+        await hide.waitFor();
+        const attr = tile ? 'role' : 'inert';
+        await branch.evaluate((el, name) => el.setAttribute(name, name === 'role' ? 'dialog' : ''), attr);
+        await hide.waitFor({state:'detached',timeout:4000});
+        await branch.evaluate((el, name) => el.removeAttribute(name), attr);
+        await hide.waitFor({timeout:4000});
+        const point = await control.evaluate(async tabId => {
+          const [row] = await chrome.scripting.executeScript({target:{tabId}, func:() => {
+            const host = document.querySelector('[data-talon-banner-preview]');
+            const rect = chrome.dom.openOrClosedShadowRoot(host).querySelector('button').getBoundingClientRect();
+            const x = rect.left + rect.width / 2;
+            const y = rect.top + rect.height / 2;
+            return {x, y, reachable: document.elementFromPoint(x, y) === host};
+          }});
+          return row.result;
+        }, coverageTab);
+        assert(point.reachable, 'a positioned ad covered the Hide button');
+        if (!tile) {
+          // A retired sticky ad must not intercept clicks through its transparent layer.
+          await branch.evaluate(el => {
+            el.style.opacity = '0';
+            el.style.pointerEvents = 'none';
+          });
+          await hide.waitFor({state:'detached',timeout:4000});
+          await branch.evaluate(el => {
+            el.style.removeProperty('opacity');
+            el.style.removeProperty('pointer-events');
+          });
+          await hide.waitFor({timeout:4000});
+          await branch.evaluate(el => {
+            el.fadeTest = el.animate([{opacity:1}, {opacity:0,pointerEvents:'none'}],
+              {duration:140,fill:'forwards'});
+          });
+          await hide.waitFor({state:'detached',timeout:4000});
+          await branch.evaluate(el => el.fadeTest.cancel());
+          await hide.waitFor({timeout:4000});
+          for (const value of ['', 'plaintext-only']) {
+            await branch.evaluate((el, mode) => el.setAttribute('contenteditable', mode), value);
+            await hide.waitFor({state:'detached',timeout:4000});
+            await branch.evaluate(el => el.removeAttribute('contenteditable'));
+            await hide.waitFor({timeout:4000});
+          }
+        }
+        await layoutPage.mouse.click(point.x, point.y);
+        await hide.waitFor({state:'detached',timeout:4000});
+        assert(await branch.getAttribute('data-ad-clicked') === null &&
+          await branch.locator(tile ? '.videoCube' : '#div-gpt-ad-covered').isHidden() &&
+          await layoutPage.locator('h1').isVisible(), 'Hide reached the ad or collapsed other content');
+      }
+
+      // The follow-up belongs to the viewer, even inside a linked ad.
+      await layoutPage.route('https://banner-message.test/**', route => route.fulfill({
+        contentType:'text/html', body:'<!doctype html><main><h1>Story</h1></main>'
+      }));
+      for (const kind of ['link','delegate','capture','press','bottom','top','sticky','grid',
+        'fixedRail','contents','stickyWrapper','lateSticky','offset','absolute','resizeFixed','resizeSticky']) {
+        const resizing = kind.startsWith('resize');
+        const viewport = layoutPage.viewportSize();
+        if (resizing) await layoutPage.setViewportSize({width:1280,height:800});
+        await layoutPage.goto('https://banner-message.test/' + kind);
+        await setLocalStorage(control, {[key]:{hides:2}});
+        let initialPosition = await layoutPage.evaluate(kind => {
+          const box = document.createElement(kind === 'link' ? 'a' : 'div');
+          if (kind === 'link') box.href = '#sponsor';
+          if (kind === 'delegate') box.addEventListener('click', () => { location.hash = 'sponsor'; });
+          if (kind === 'capture' || kind === 'press') {
+            box.addEventListener(kind === 'press' ? 'pointerdown' : 'click',
+              () => { location.hash = 'sponsor'; }, true);
+          }
+          const slot = document.createElement('div');
+          slot.id = 'div-gpt-ad-message';
+          slot.style.cssText = 'width:640px;height:90px';
+          const pinned = kind === 'bottom' || kind === 'top' || kind === 'fixedRail';
+          if (kind === 'fixedRail' || kind === 'contents') box.className = 'rail-ad-slot-container';
+          if (kind === 'contents') box.style.display = 'contents';
+          if (pinned) {
+            document.querySelector('main').style.height = '3000px';
+            slot.style.position = 'fixed';
+            slot.style[kind === 'fixedRail' ? 'bottom' : kind] = '0';
+          }
+          box.append(slot);
+          document.body.append(box);
+          const sticky = kind === 'sticky' || kind === 'grid' || kind === 'stickyWrapper';
+          if (sticky || kind === 'lateSticky') {
+            if (kind === 'grid') box.style.display = 'grid';
+            if (kind === 'stickyWrapper') box.className = 'ad-wrapper';
+            const pin = kind === 'stickyWrapper' ? box : slot;
+            if (sticky) pin.style.position = 'sticky';
+            pin.style.top = '0';
+            const article = document.createElement('article');
+            article.style.height = '3000px';
+            if (kind === 'stickyWrapper') box.after(article);
+            else box.append(article);
+          }
+          if (kind === 'offset' || kind === 'absolute' || kind.startsWith('resize')) {
+            box.className = 'ad-wrapper';
+            box.style.cssText = 'width:640px;min-height:90px';
+            document.body.style.minHeight = '3600px';
+            if (kind.startsWith('resize')) {
+              const rule = kind === 'resizeFixed' ? 'position:fixed;bottom:0' : 'position:sticky;top:0';
+              if (kind === 'resizeSticky') box.style.height = '2400px';
+              document.head.insertAdjacentHTML('beforeend',
+                '<style>@media(max-width:1050px){#div-gpt-ad-message{' + rule + '}}</style>');
+            } else {
+              box.style.position = kind === 'offset' ? 'relative' : 'absolute';
+              box.style.top = '1200px';
+            }
+            window.scrollTo(0, 1010);
+          }
+          if (pinned || sticky) window.scrollTo(0, 600);
+          // Scroll anchoring compensates for the removed sticky row. Check
+          // the story's position in the viewport across both button clicks.
+          return document.querySelector('article')?.getBoundingClientRect().top ?? window.scrollY;
+        },kind);
+        if (resizing) {
+          await layoutPage.locator(marker).waitFor({timeout:5000});
+          await layoutPage.setViewportSize({width:960,height:800});
+          await layoutPage.locator(marker + ':has(+ .ad-wrapper)').waitFor({timeout:5000});
+          initialPosition = await layoutPage.evaluate(() => scrollY);
+        }
+        if (kind === 'lateSticky') {
+          await layoutPage.locator(marker).waitFor({timeout:5000});
+          await layoutPage.locator('#div-gpt-ad-message').evaluate(el => { el.style.position = 'sticky'; });
+          await layoutPage.locator(marker + ':has(+ #div-gpt-ad-message)').waitFor({timeout:5000});
+          initialPosition = await layoutPage.evaluate(() => {
+            window.scrollTo(0, 600);
+            return document.querySelector('article').getBoundingClientRect().top;
+          });
+        }
+        // The store row scrolls with the page, even above a sticky slot.
+        // Return to it before testing the manual hide and follow-up.
+        const flowRow = ['sticky','stickyWrapper','grid','lateSticky','offset','resizeSticky','resizeFixed'].includes(kind);
+        if (flowRow) {
+          await layoutPage.evaluate(() => window.scrollTo(0, 0));
+          initialPosition = 0;
+        }
+        const tabId = await getTabIdForUrl(control, layoutPage.url());
+        for (const attr of ['data-talon-banner-preview','data-talon-banner-offer']) {
+          await layoutPage.locator('[' + attr + ']').waitFor({timeout:5000});
+          const point = await control.evaluate(async ({tabId,attr}) => {
+            const [row] = await chrome.scripting.executeScript({target:{tabId},args:[attr],func:attr => {
+              const host = document.querySelector('[' + attr + ']');
+              const root = chrome.dom.openOrClosedShadowRoot(host);
+              const center = node => {
+                const rect = node.getBoundingClientRect();
+                return {x:rect.left + rect.width / 2,y:rect.top + rect.height / 2};
+              };
+              const reachable = [...root.querySelectorAll('button,a')].every(node => {
+                const {x,y} = center(node);
+                return document.elementFromPoint(x,y) === host;
+              });
+              return {...center(root.querySelector('button')),reachable};
+            }});
+            return row.result;
+          },{tabId,attr});
+          assert(point.reachable, kind + ' banner action was outside the viewport');
+          await layoutPage.mouse.click(point.x,point.y);
+          await layoutPage.locator('[' + attr + ']').waitFor({state:'detached',timeout:4000});
+          assert(await layoutPage.evaluate(({y,flowRow}) => !location.hash &&
+            (flowRow ? scrollY : document.querySelector('article')?.getBoundingClientRect().top ?? scrollY) === y,
+            {y:initialPosition,flowRow}), kind + ' banner action followed the publisher link or moved the page');
+        }
+        await waitCount(0);
+        if (resizing && viewport) await layoutPage.setViewportSize(viewport);
+      }
+
+      // A button in a clipped ad must not displace the ad's own controls.
+      for (const position of ['sticky', 'fixed', 'absolute']) {
+        await layoutPage.goto('https://banner-message.test/clip-' + position);
+        await layoutPage.evaluate(position => {
+          document.querySelector('main').insertAdjacentHTML('beforeend',
+            '<section class="ad-wrapper" style="position:relative;width:640px;height:90px">' +
+            '<div id="div-gpt-ad-clip" style="width:640px;height:90px;overflow:hidden;position:' + position + '">' +
+            '<iframe id="google_ads_iframe_clip" style="display:block;width:100%;height:90px;border:0" ' +
+            'srcdoc="<button style=position:absolute;bottom:2px;left:8px>Info</button>' +
+            '<button style=position:absolute;right:3px;top:3px>Close</button>"></iframe></div></section>');
+        }, position);
+        await layoutPage.locator(marker).waitFor();
+        for (const action of ['Info','Close']) {
+          const info = layoutPage.frameLocator('iframe').getByText(action, {exact:true});
+          await info.evaluate(button => button.addEventListener('click', () => { button.dataset.clicked = 'yes'; }));
+          const rect = await info.boundingBox();
+          await layoutPage.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2);
+          assert(await info.getAttribute('data-clicked') === 'yes', position + ' placement obstructed ' + action);
+        }
+      }
+
+      // Keep the store row above the ad cell. The column beside it must
+      // keep its original position, with no clipping of the ad frame.
+      await layoutPage.goto('https://banner-message.test/grid-placement');
+      await layoutPage.evaluate(() => {
+        document.body.innerHTML = '<main style="width:800px;grid-template-columns:320px 1fr">' +
+          '<div id="div-gpt-ad-row" style="width:320px;height:90px">' +
+          '<iframe id="google_ads_iframe_row" style="display:block;width:320px;height:90px;border:0"></iframe>' +
+          '</div><article style="height:90px">Story</article></main>';
+      });
+      await layoutPage.locator('main > ' + marker).waitFor();
+      await layoutPage.locator('main').evaluate(node => { node.style.display = 'grid'; });
+      await layoutPage.locator('#div-gpt-ad-row > ' + marker).waitFor();
+      await layoutPage.locator('main').evaluate(node => { node.style.cssText += ';height:90px;overflow:hidden'; });
+      await waitFor('unclipped creative and unchanged grid position', () => layoutPage.evaluate(() => {
+        const main = document.querySelector('main').getBoundingClientRect();
+        const frame = document.querySelector('iframe').getBoundingClientRect();
+        const article = document.querySelector('article').getBoundingClientRect();
+        return frame.top === main.top + 32 && frame.bottom === main.bottom &&
+          article.top === main.top && article.left === frame.right;
+      }));
+
+      // A fixed row with visible overflow can cover the next headline.
+      // Check the actual click target as well as the frame geometry.
+      await layoutPage.goto('https://banner-message.test/fixed-row');
+      await layoutPage.evaluate(() => {
+        document.body.innerHTML = '<style>.pinned{position:fixed;right:0;bottom:0}</style>' +
+          '<section style="display:grid;grid-template-rows:90px;width:640px">' +
+          '<div id="div-gpt-ad-fixed" style="width:640px;height:90px">' +
+          '<iframe id="google_ads_iframe_fixed" style="display:block;width:640px;height:90px;border:0"></iframe>' +
+          '</div></section><a style="display:block;height:45px">Story</a>';
+        document.querySelector('a').onclick = event => { event.target.dataset.clicked = 'yes'; };
+      });
+      await layoutPage.locator(marker).waitFor();
+      const headline = layoutPage.locator('a');
+      const headlineBox = await headline.boundingBox();
+      await layoutPage.mouse.click(headlineBox.x + 80, headlineBox.y + 18);
+      assert(await headline.getAttribute('data-clicked') === 'yes', 'an ad covered the story');
+      const pinned = layoutPage.locator('#div-gpt-ad-fixed');
+      // An explicitly static slot must not acquire an extra grid or flex item.
+      for (const layout of ['display:grid;grid-auto-rows:90px',
+        'display:flex;align-items:center;justify-content:center',
+        'display:flex;flex-direction:column;align-items:center;gap:20px']) {
+        await pinned.evaluate((el, css) => {
+          el.style.cssText = 'position:static;width:640px;height:90px;' + css;
+        }, layout);
+        await waitFor('static slot preserves the creative: ' + layout, () => pinned.evaluate(el => {
+          const frame = el.querySelector('iframe').getBoundingClientRect();
+          const slot = el.getBoundingClientRect();
+          const control = el.querySelector('[data-talon-banner-preview]')?.getBoundingClientRect();
+          return frame.top === slot.top && frame.left === slot.left &&
+            frame.width === slot.width && frame.height === slot.height &&
+            control?.bottom === slot.top && control.height === 32 &&
+            control.right === slot.right && control.left === slot.left;
+        }));
+        await headline.evaluate(el => el.removeAttribute('data-clicked'));
+        await layoutPage.mouse.click(headlineBox.x + 80, headlineBox.y + 18);
+        assert(await headline.getAttribute('data-clicked') === 'yes', 'static ad covered the story');
+      }
+      // The store row goes before the padded box and adds no scroll width.
+      for (const display of ['block', 'grid', 'flex']) {
+        await pinned.evaluate((el, display) => {
+          el.parentElement.style.cssText = 'width:672px;height:114px;overflow:auto;position:relative';
+          el.style.cssText = 'box-sizing:content-box;position:static;width:640px;height:90px;' +
+            'padding:12px 16px;grid-auto-rows:90px;display:' + display;
+        }, display);
+        await waitFor('padded static ' + display + ' preserves scroll bounds', () => pinned.evaluate(el => {
+          const box = el.parentElement;
+          const frame = el.querySelector('iframe').getBoundingClientRect();
+          const host = el.previousElementSibling?.getBoundingClientRect();
+          return box.scrollWidth === box.clientWidth && box.scrollHeight === box.clientHeight &&
+            host?.width === box.clientWidth && host.bottom === el.getBoundingClientRect().top &&
+            frame.left >= host.left && frame.right <= host.right && frame.top === host.bottom + 12;
+        }));
+      }
+      await pinned.evaluate(el => { el.style.cssText = 'width:640px;height:90px'; });
+      await pinned.evaluate(el => {
+        el.parentElement.style.cssText = 'overflow:hidden;width:640px';
+      });
+      await layoutPage.locator(marker + ':has(+ #div-gpt-ad-fixed)').waitFor();
+      await pinned.evaluate(el => el.classList.add('pinned'));
+      await waitFor('publisher can pin an existing ad', () => pinned.evaluate(el => {
+        const box = el.querySelector('iframe').getBoundingClientRect();
+        const control = el.querySelector('[data-talon-banner-preview]')?.getBoundingClientRect();
+        return box.right === innerWidth && box.bottom === innerHeight && control?.bottom === box.top;
+      }));
+      await pinned.evaluate(el => el.classList.remove('pinned'));
+      await waitFor('publisher can unpin the ad', () => pinned.evaluate(el =>
+        el.querySelector('iframe').getBoundingClientRect().bottom <=
+        document.querySelector('a').getBoundingClientRect().top));
+
+      // Compare the actual button in the closed shadow tree with the
+      // iframe. A clickable host alone does not rule out covering the ad.
+      for (const kind of ['sticky-label','tight','scroll-x','narrow']) {
+        await layoutPage.goto('https://banner-message.test/above-' + kind);
+        await layoutPage.evaluate(kind => {
+          const sticky = kind === 'sticky-label';
+          const outer = kind === 'tight' ? 'height:90px;overflow:hidden' :
+            kind === 'scroll-x' ? 'overflow-x:hidden' : '';
+          document.body.innerHTML = '<header style="height:100px">Story</header>' +
+            '<section style="width:400px;' + outer + '">' +
+            '<div id="div-gpt-ad-above" style="' + (sticky ? 'position:sticky;top:50px' : '') + '">' +
+            (sticky ? '<p style="height:24px;margin:0">Advertisement</p>' : '') +
+            '<iframe id="google_ads_iframe_above" style="display:block;border:0;width:300px;height:90px;margin:auto"></iframe>' +
+            '</div>' + (sticky ? '<div style="height:1500px"></div>' : '') + '</section>' +
+            '<footer style="height:70px">Next story</footer>';
+        }, kind);
+        const id = await getTabIdForUrl(control, layoutPage.url());
+        const clear = (expectedRight = null) => control.evaluate(async ({tabId,expectedRight}) => {
+          const [row] = await chrome.scripting.executeScript({target:{tabId},args:[expectedRight],func:expectedRight => {
+            const host = document.querySelector('[data-talon-banner-preview]');
+            if (!host) return false;
+            const button = chrome.dom.openOrClosedShadowRoot(host).querySelector('button');
+            const b = button.getBoundingClientRect();
+            const f = document.querySelector('iframe').getBoundingClientRect();
+            return b.bottom <= f.top && Math.abs(b.right - (expectedRight ?? document.querySelector('section').getBoundingClientRect().right)) <= 1 &&
+              b.top >= document.querySelector('header').getBoundingClientRect().bottom &&
+              f.bottom <= document.querySelector('footer').getBoundingClientRect().top &&
+              document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) === host;
+          }});
+          return row.result;
+        }, {tabId:id,expectedRight});
+        await waitFor('button clears the top right of ' + kind, () => clear());
+        if (kind === 'sticky-label') {
+          const row = layoutPage.locator(marker);
+          const y = (await row.boundingBox()).y;
+          await layoutPage.evaluate(() => scrollTo(0, 440));
+          assert(Math.abs((await row.boundingBox()).y - y + 440) < 1, 'row detached from its position in the page');
+          await layoutPage.evaluate(() => scrollTo(0, 0));
+          await waitFor('control returns with its row', () => clear());
+        }
+        if (kind === 'narrow') {
+          const right = await layoutPage.locator('section').evaluate(el => el.getBoundingClientRect().right);
+          await layoutPage.locator('iframe').evaluate(el => { el.style.width = '220px'; });
+          await layoutPage.waitForTimeout(180);
+          assert(await clear(right), 'changing ad width moved the button inside a stationary slot');
+        }
+      }
+
+      await layoutPage.goto('https://banner-message.test/shared-reservation');
+      await setLocalStorage(control, {[key]:{hides:0}});
+      await layoutPage.evaluate(() => {
+        document.body.innerHTML = '<section class="ad-wrapper" style="min-height:280px">' +
+          '<div id="div-gpt-ad-one" style="height:90px"></div>' +
+          '<div id="div-gpt-ad-two" style="height:90px"></div></section><article>Story</article>';
+      });
+      const shared = layoutPage.locator('.ad-wrapper');
+      await layoutPage.locator(marker).nth(1).waitFor();
+      await layoutPage.keyboard.press('Tab');
+      await layoutPage.keyboard.press('Enter');
+      await layoutPage.locator('#div-gpt-ad-one').waitFor({state:'hidden', timeout:4000});
+      assert(await layoutPage.locator('#div-gpt-ad-two').isVisible(), 'first click hid both ads');
+      await layoutPage.keyboard.press('Tab');
+      await layoutPage.keyboard.press('Enter');
+      await shared.waitFor({state:'hidden',timeout:4000});
+      await shared.evaluate(el => el.insertAdjacentHTML('beforeend','<a href="#read">More news</a>'));
+      await shared.locator('a').waitFor({state:'visible',timeout:4000});
+      assert(await shared.locator('#div-gpt-ad-one').isHidden() && await shared.locator('#div-gpt-ad-two').isHidden(),
+        'a late publisher link restored a hidden ad');
+      await shared.locator('a').evaluate(el => el.remove());
+      await shared.waitFor({state:'hidden',timeout:4000});
+      await waitCount(2);
+
+      // The previous correction must not pin a refreshed rail to its
+      // old height. Keep the focused row stationary through each resize.
+      await layoutPage.goto('https://banner-message.test/refresh-height');
+      await layoutPage.evaluate(() => {
+        document.body.innerHTML = '<style>aside,iframe{height:var(--size,250px);width:300px;overflow:hidden;border:0;display:block}</style>' +
+          '<aside><div id="div-gpt-ad-refresh"><iframe id="google_ads_iframe_refresh"></iframe></div></aside>' +
+          '<footer>Next story</footer>';
+      });
+      await layoutPage.locator(marker).waitFor();
+      await layoutPage.keyboard.press('Tab');
+      const rowTop = (await layoutPage.locator(marker).boundingBox()).y;
+      for (const height of [250, 90, 350, 250]) {
+        await layoutPage.evaluate(h => document.body.style.setProperty('--size', h + 'px'), height);
+        await waitFor('rail fits refreshed ad ' + height, () => layoutPage.evaluate(({height,rowTop,marker}) => {
+          const frame = document.querySelector('iframe').getBoundingClientRect();
+          const row = document.querySelector(marker);
+          return row === document.activeElement && row.getBoundingClientRect().top === rowTop &&
+            frame.height === height && frame.bottom === document.querySelector('footer').getBoundingClientRect().top;
+        }, {height,rowTop,marker}));
+      }
+      for (const position of ['relative','absolute']) {
+        await layoutPage.evaluate(position => {
+          const parent = document.querySelector('aside');
+          parent.style.cssText = 'overflow:visible;position:relative;height:' + (position === 'absolute' ? '250px' : 'auto');
+          parent.querySelector('div[id]').style.cssText = 'position:' + position + ';top:' +
+            (position === 'absolute' ? '18px' : '40px');
+        }, position);
+        await waitFor('clear story after ' + position + ' placement', () => layoutPage.evaluate(() =>
+          document.querySelector('iframe').getBoundingClientRect().bottom ===
+            document.querySelector('footer').getBoundingClientRect().top));
+      }
+
+      // Cloning a grid cell copies the margin but loses its shadow button.
+      await layoutPage.goto('https://banner-message.test/copy');
+      await setLocalStorage(control, {[key]:{hides:0}});
+      await layoutPage.evaluate(() => {
+        document.body.innerHTML = '<aside style="display:grid;width:300px">' +
+          '<div id="div-gpt-ad-copy" style="height:90px;position:static;margin-top:14px!important"></div></aside>';
+      });
+      const copyCell = layoutPage.locator('#div-gpt-ad-copy');
+      await layoutPage.locator(marker).waitFor();
+      const originalTop = (await copyCell.boundingBox()).y;
+      for (let i = 0; i < 2; ++i) {
+        await copyCell.evaluate(cell => cell.replaceWith(cell.cloneNode(true)));
+        await waitFor('single live row with original spacing', () => copyCell.evaluate((cell, {marker,originalTop}) =>
+          cell.querySelectorAll(marker).length === 1 && cell.querySelector(marker).offsetHeight > 0 &&
+          cell.getBoundingClientRect().top === originalTop, {marker,originalTop}));
+      }
+      await layoutPage.keyboard.press('Tab');
+      await layoutPage.keyboard.press('Enter');
+      await copyCell.waitFor({state:'hidden',timeout:4000});
+      assert(await copyCell.evaluate(cell => cell.style.marginTop === '14px' && cell.style.position === 'static' &&
+        cell.style.getPropertyPriority('margin-top') === 'important'), 'lost original styles after a copied ad was hidden');
+      await waitCount(1);
+
+      // A second unit can arrive after the publisher label. Both buttons
+      // must remain next to their own ad and hide independently.
+      await layoutPage.route('https://www.cnn.com/banner-fixture', route => route.fulfill({contentType:'text/html',
+        body:'<!doctype html><style>.ad{height:90px}</style><section class="ad-slot" data-ad-label-text="Advertisement" ' +
+          'style="min-height:200px"><div id="ad_1" class="ad"></div></section><article>Story</article>'}));
+      await layoutPage.goto('https://www.cnn.com/banner-fixture');
+      await setLocalStorage(control, {[key]:{hides:0}});
+      await layoutPage.locator(marker).waitFor();
+      await layoutPage.locator('#ad_1').evaluate(el => { el.hidden = true; });
+      await layoutPage.locator(marker).waitFor({state:'detached',timeout:4000});
+      await layoutPage.locator('#ad_1').evaluate(el => { el.hidden = false; });
+      await layoutPage.locator(marker).waitFor();
+      await layoutPage.keyboard.press('Tab');
+      await layoutPage.locator('section').evaluate(el => el.insertAdjacentHTML('beforeend','<div id="ad_2" class="ad"></div>'));
+      await waitFor('each button directly precedes its own ad', () => layoutPage.evaluate(marker => {
+        const buttons = document.querySelectorAll(marker);
+        return buttons.length === 2 && buttons[0] === document.activeElement &&
+          buttons[0].nextElementSibling?.id === 'ad_1' && buttons[1].nextElementSibling?.id === 'ad_2';
+      }, marker));
+      await layoutPage.keyboard.press('Tab');
+      await layoutPage.keyboard.press('Enter');
+      await layoutPage.locator('#ad_2').waitFor({state:'hidden',timeout:4000});
+      assert(await layoutPage.locator('#ad_1').isVisible() && await layoutPage.locator(marker).count() === 1,
+        'hiding the second banner also affected the first');
+      await waitCount(1);
+
+      // A noninteractive feedback label can reserve more space than the
+      // creative. Release the wrapper again if the publisher adds a story.
+      await layoutPage.goto('https://banner-message.test/reservation');
+      await setLocalStorage(control, {[key]:{hides:0}});
+      await layoutPage.evaluate(() => {
+        document.querySelector('main').insertAdjacentHTML('afterbegin',
+          '<section class="rail-ad-slot-container" style="min-height:310px;padding:12px">' +
+          '<div class="layout"><div id="div-gpt-ad-reserved" style="height:90px"></div></div>' +
+          '<div class="ad-feedback-link-container"><div class="ad-label"></div>' +
+          '<div class="ad-feedback-link"><div>Ad Feedback</div></div></div></section>');
+      });
+      const reserved = layoutPage.locator('.rail-ad-slot-container');
+      const reservationStory = layoutPage.locator('main h1');
+      await layoutPage.locator(marker).waitFor();
+      const previousTop = await reservationStory.evaluate(el => el.getBoundingClientRect().top);
+      await layoutPage.keyboard.press('Tab');
+      await layoutPage.keyboard.press('Enter');
+      await reserved.waitFor({state:'hidden', timeout:5000});
+      assert(await reservationStory.evaluate(el => el.getBoundingClientRect().top) <= previousTop - 310,
+        'feedback label kept the original ad space open');
+      const feedbackLabel = reserved.locator('.ad-feedback-link > div');
+      await feedbackLabel.evaluate(el => el.setAttribute('onclick', 'this.dataset.clicked = "yes"'));
+      await feedbackLabel.waitFor({state:'visible', timeout:5000});
+      await feedbackLabel.click();
+      assert(await feedbackLabel.getAttribute('data-clicked') === 'yes' &&
+        await reserved.locator('#div-gpt-ad-reserved').isHidden(), 'new feedback action did not work independently');
+      await feedbackLabel.evaluate(el => el.removeAttribute('onclick'));
+      await reserved.waitFor({state:'hidden', timeout:5000});
+      await reserved.locator('.ad-feedback-link').evaluate(el => {
+        el.innerHTML = '<a href="#news">Ad Feedback</a>';
+      });
+      await reserved.locator('a').waitFor({state:'visible', timeout:5000});
+      assert(await reserved.locator('#div-gpt-ad-reserved').isHidden(), 'a new link reopened the hidden ad');
+      await waitCount(1);
+      await setLocalStorage(control, {[key]:{hides:0}});
+
+      // The action can already exist when the user hides the ad.
+      await layoutPage.goto('https://banner-message.test/initial-action');
+      await layoutPage.evaluate(() => {
+        document.querySelector('main').insertAdjacentHTML('beforeend',
+          '<section class="ad-wrapper" style="min-height:260px">' +
+          '<div id="div-gpt-ad-first" style="height:90px"></div>' +
+          '<div class="ad-feedback-link-container"><span tabindex="0">Ad Feedback</span></div></section>');
+      });
+      await layoutPage.locator(marker).waitFor();
+      await layoutPage.keyboard.press('Tab');
+      await layoutPage.keyboard.press('Enter');
+      await layoutPage.locator('#div-gpt-ad-first').waitFor({state:'hidden'});
+      const action = layoutPage.locator('section span:not([data-talon-hide-status])');
+      assert(await action.isVisible(), 'hiding the ad also removed a keyboard action');
+      await action.evaluate(node => node.removeAttribute('tabindex'));
+      await layoutPage.locator('section').waitFor({state:'hidden',timeout:4000});
+      await waitCount(1);
+      await setLocalStorage(control, {[key]:{hides:0}});
+
       await layoutPage.route('https://reserved-banner.test/**', route => route.fulfill({contentType:'text/html',
         body:'<header><div class="masthead-banner-ad-container layout" style="min-height:295px"><aside data-ad-slot="true">' +
           '<div id="dfp-ad-leader" style="width:0;height:0"></div></aside></div><nav>News</nav></header>' +
@@ -475,12 +1076,46 @@ async function testCheckoutActivation(context, extensionId) {
   const checkout = await context.newPage();
   const key = 'TD-1234-5678-9ABC-DEFG';
   async function send(body) {
-    return checkout.evaluate(async ({ id, body }) => {
-      try { return await chrome.runtime.sendMessage(id, body); } catch { return null; }
+    return checkout.evaluate(({ id, body }) => {
+      let timer;
+      return Promise.race([
+        chrome.runtime.sendMessage(id, body),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Checkout message timed out: ' + body.what)), 20000);
+        }),
+      ]).finally(() => clearTimeout(timer));
     }, { id: extensionId, body });
   }
   const worker = context.serviceWorkers().find(w => w.url().startsWith('chrome-extension://' + extensionId + '/'));
   assert(worker, 'extension worker missing before checkout test');
+  async function expectIgnored(body) {
+    // Chromium 122 can keep a rejected external message pending until the
+    // worker collects the unused response callback. Collect only in this
+    // isolated test profile. A timeout or unexpected reply still fails.
+    if (!context.browser().version().startsWith('122.')) {
+      assert(await send(body) == null, 'unexpected external reply to ' + body.what);
+      return;
+    }
+    const session = await context.browser().newBrowserCDPSession();
+    try {
+      const { targetInfos } = await session.send('Target.getTargets');
+      const target = targetInfos.find(t => t.type === 'service_worker' && t.url === worker.url());
+      assert(target, 'checkout worker missing from browser targets');
+      const { sessionId } = await session.send('Target.attachToTarget', { targetId: target.targetId });
+      const pending = Symbol();
+      const reply = send(body);
+      for (let id = 1; ; id++) {
+        const value = await Promise.race([reply, sleep(400).then(() => pending)]);
+        if (value !== pending) {
+          assert(value == null, 'unexpected external reply to ' + body.what);
+          return;
+        }
+        await session.send('Target.sendMessageToTarget', {
+          sessionId, message: JSON.stringify({ id, method: 'HeapProfiler.collectGarbage' }),
+        });
+      }
+    } finally { await session.detach(); }
+  }
   // All browser network access is isolated by the smoke profile. Stub only
   // the remote verifier; exercise the real worker, storage and message sender.
   await worker.evaluate(() => {
@@ -500,10 +1135,10 @@ async function testCheckoutActivation(context, extensionId) {
     contentType: 'text/html', body: '<!doctype html><title>Checkout test</title>',
   }));
   await checkout.goto('https://talondefender.com/en/pricing/');
-  assert(!(await send({ what: 'talonCheckoutReadyV1' }))?.ready, 'unexpected external sender accepted');
+  await expectIgnored({ what: 'talonCheckoutReadyV1' });
   await checkout.goto('https://talondefender.com/ja/thank-you/');
   assert((await send({ what: 'talonCheckoutReadyV1' }))?.ready, 'checkout probe failed');
-  assert(!(await send({ what: 'getEntitlementStatus' }))?.status, 'external internal command accepted');
+  await expectIgnored({ what: 'getEntitlementStatus' });
   assert((await send({ what: 'talonCheckoutActivateV1', licenseKey: key }))?.activated,
     'checkout did not receive verified activation');
   assert((await send({ what: 'talonCheckoutActivateV1', licenseKey: key }))?.activated,
@@ -819,8 +1454,12 @@ const runPopupSmoke = async (context, controlPage, extensionId) => {
         stored.firstPopupWelcomePending === undefined ? stored : null;
     }, { timeoutMs: 45000, intervalMs: 25 });
     const welcomeAcknowledgedMs = Date.now() - startedAt;
-    const welcomeTabId = await getTabIdForUrl(controlPage, welcomeURL);
-    assert(welcomeTabId >= 0, 'first popup acknowledged a welcome tab that was not opened');
+    // The successful tabs.create callback can precede the navigation commit.
+    // Require the real welcome URL, just as for the store review navigation.
+    const welcomeTabId = await waitFor('first popup welcome tab navigation', async () => {
+      const id = await getTabIdForUrl(controlPage, welcomeURL);
+      return id >= 0 ? id : null;
+    });
     await waitFor('popup controls and entitlement', async () => {
       const summary = await sendRuntimeMessage(popupPage, {
         what: 'popupPanelData', compact: true,
@@ -850,7 +1489,18 @@ const runPopupSmoke = async (context, controlPage, extensionId) => {
     // Closing the welcome tab makes a mistaken repeat observable even when
     // normal navigation would otherwise reuse an already-open matching tab.
     await controlPage.evaluate(tabId => chrome.tabs.remove(tabId), welcomeTabId);
-    await popupPage.reload({ waitUntil: 'domcontentloaded' });
+    await popupPage.bringToFront();
+    // Exercise a new invitation independently of a welcome-tab interruption.
+    await popupPage.goto('about:blank');
+    // Drain pending messages from the previous document before resetting
+    // this test profile. A tokenless release queues behind its writes and
+    // cannot modify any real grant.
+    await sendRuntimeMessage(controlPage, { what: 'youtubeReview', action: 'release' });
+    await controlPage.evaluate(async () => {
+      await chrome.storage.local.remove('youtubeReviewV1');
+      await chrome.storage.session.remove('youtubeReviewDocument');
+    });
+    await popupPage.goto(popupURL, { waitUntil: 'domcontentloaded' });
     await popupPage.waitForFunction(() => document.querySelector('.popup')?.hidden === false);
     const repeated = await sendRuntimeMessage(popupPage, { what: 'maybeOpenFirstPopupWelcome' });
     assert(repeated?.opened === false, 'repeated popup reopened its welcome page');
@@ -872,8 +1522,10 @@ const runPopupSmoke = async (context, controlPage, extensionId) => {
     assert(await popupPage.evaluate(() => window.__popupSmokeReviewShown) === false,
       'review stars flashed before the saved response was read');
     // Reset only this disposable test profile to cover the independent high-score path.
-    await controlPage.evaluate(() => chrome.storage.local.remove('popupReviewResponded'));
-    await popupPage.reload({ waitUntil: 'domcontentloaded' });
+    await popupPage.goto('about:blank');
+    await sendRuntimeMessage(controlPage, { what: 'youtubeReview', action: 'release' });
+    await controlPage.evaluate(() => chrome.storage.local.remove(['popupReviewResponded', 'youtubeReviewV1']));
+    await popupPage.goto(popupURL, { waitUntil: 'domcontentloaded' });
     await popupPage.locator('#reviewStars').waitFor({state:'visible'});
     const reviewURL = browserTarget === 'edge' ? EDGE_REVIEW_URL : CHROME_REVIEW_URL;
     await popupPage.locator('[data-review-rating="4"]').click();
@@ -947,6 +1599,515 @@ const writeEntitlementState = async (page, { local, sync }) => {
   return page;
 };
 
+async function checkYoutubeReview(fixture, control) {
+  // Use a synthetic media clock only inside this disposable YouTube fixture.
+  // The packaged controller, worker, storage and all user clicks are real.
+  await fixture.bringToFront();
+  const tabId = await getTabIdForUrl(control, fixture.url());
+  await control.evaluate(id => chrome.scripting.executeScript({
+    target: { tabId: id }, world: 'ISOLATED', func: () => {
+      const video = document.querySelector('#movie_player video');
+      video.className = 'html5-main-video';
+      Object.defineProperties(video, {
+        duration: { value: 90 }, readyState: { value: 4 }, paused: { value: false },
+        currentTime: { get: () => performance.now() / 1000 },
+      });
+    },
+  }), tabId);
+  const card = fixture.locator('#talon-youtube-review');
+  const review = async () => (await getLocalStorage(control, ['youtubeReviewV1'])).youtubeReviewV1;
+  const clickSkip = async () => {
+    await fixture.evaluate(() => {
+      const player = document.getElementById('movie_player');
+      player.classList.add('ad-showing');
+      const skip = document.createElement('button');
+      skip.className = 'ytp-skip-ad-button';
+      skip.textContent = 'Skip';
+      skip.onclick = () => {
+        skip.remove();
+        player.classList.remove('ad-showing');
+      };
+      player.append(skip);
+    });
+    await fixture.waitForFunction(() => !document.querySelector('#movie_player.ad-showing'));
+    assert(!await card.count(), 'review appeared before playback progress');
+  };
+  const controls = async () => control.evaluate(async id => {
+    const [details] = await chrome.scripting.executeScript({
+      target: { tabId: id }, func: () => {
+        const host = document.getElementById('talon-youtube-review');
+        const root = chrome.dom.openOrClosedShadowRoot(host);
+        return Array.from(root.querySelectorAll('button'), node => {
+          const r = node.getBoundingClientRect();
+          return { x: r.x + r.width / 2, y: r.y + r.height / 2, label: node.ariaLabel || node.textContent };
+        });
+      },
+    });
+    return details.result;
+  }, tabId);
+  // The popup already recorded a response in this profile.
+  await clickSkip();
+  await sleep(3000);
+  assert(!await card.count() && !(await review())?.after, 'popup respondent received another review request');
+  await control.evaluate(() => chrome.storage.local.remove(['popupReviewResponded','youtubeReviewV1']));
+  await setLocalStorage(control, { youtubeReviewV1: { count: 4, firstDay: 0 } });
+  await fixture.evaluate(() => {
+    const dialog = document.createElement('dialog');
+    dialog.id = 'review-cover';
+    dialog.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;background:white';
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+  await clickSkip();
+  await sleep(3000);
+  const covered = await review();
+  assert(!await card.count() && covered?.count === 4 && !covered.attempt,
+    'a review behind a modal counted as displayed');
+  await fixture.locator('#review-cover').evaluate(node => { node.close(); node.remove(); });
+  await clickSkip();
+  await card.waitFor({ state: 'visible', timeout: 6000 });
+  await waitFor('first review impression', async () => (await review())?.attempt === 1);
+  const first = await controls();
+  assert(first.length === 7 && first[6].label && first[1].label.includes('1') &&
+    (await review()).attempt === 1, 'review controls or first impression missing');
+  if (reportPath && browserTarget === 'chrome' && !expectedMajor) {
+    await card.screenshot({ path: path.join(path.dirname(reportPath), 'youtube-review.png') });
+  }
+  const cardBounds = await card.boundingBox();
+  assert(cardBounds?.x > 300 && cardBounds.y < 40 && cardBounds.y + cardBounds.height < 300,
+    'review card is outside the top right or overlaps the controls');
+  // Additional first-offer cases use only the disposable current Chrome profile.
+  if (browserTarget === 'chrome' && !expectedMajor) {
+    // Restoring trial access above can deliver a late policy refresh. A
+    // cancelled invitation restores the prior progress and is not a timeout.
+    // Observe the real signal without blocking or simulating it.
+    await control.evaluate(id => chrome.scripting.executeScript({
+      target: { tabId: id }, world: 'ISOLATED', func: () => {
+        window.reviewPolicyRefresh = false;
+        const observe = message => {
+          if (message?.youtubeFeedbackPolicyChanged) window.reviewPolicyRefresh = true;
+        };
+        chrome.runtime.onMessage.addListener(observe);
+        window.endReviewObservation = () => {
+          chrome.runtime.onMessage.removeListener(observe);
+          return window.reviewPolicyRefresh;
+        };
+      },
+    }), tabId);
+    const hoverAndWait = async () => {
+      await fixture.mouse.move(first[3].x, first[3].y);
+      await sleep(8300);
+      const held = await card.isVisible();
+      await fixture.mouse.move(10, 10);
+      await card.waitFor({ state: 'detached', timeout: 9000 });
+      return held;
+    };
+    let held = await hoverAndWait();
+    const refreshed = await control.evaluate(async id => (await chrome.scripting.executeScript({
+      target: { tabId: id }, world: 'ISOLATED', func: () => window.endReviewObservation(),
+    }))[0].result, tabId);
+    const progress = await review();
+    if (refreshed && progress?.count === 4 && progress.firstDay === 0 && !progress.attempt) {
+      // Require a new invitation on the next break, then exercise the full
+      // hover and timeout again. Do not reset the profile or the deadline.
+      await clickSkip();
+      await card.waitFor({ state: 'visible', timeout: 6000 });
+      held = await hoverAndWait();
+    }
+    assert(held, 'hover did not suspend the review timer');
+    await clickSkip();
+    await sleep(3000);
+    const ignored = await review();
+    assert(!await card.count() && ignored.attempt === 1 &&
+      ignored.after > Date.now() + 29 * 86400000, 'ignored review did not wait thirty days');
+    const resetFirstOffer = async () => {
+      await control.evaluate(() => chrome.storage.local.remove('popupReviewResponded'));
+      await setLocalStorage(control, { youtubeReviewV1: { count: 4, firstDay: 0 } });
+      await clickSkip();
+      await card.waitFor({ state: 'visible', timeout: 6000 });
+    };
+    for (const button of [0, 3]) {
+      await resetFirstOffer();
+      const tabsBefore = fixture.context().pages().length;
+      await fixture.mouse.click(first[button].x, first[button].y);
+      await card.waitFor({ state: 'detached', timeout: 4000 });
+      assert(fixture.context().pages().length === tabsBefore, 'dismissal or low rating opened a tab');
+      const flag = (await getLocalStorage(control, ['popupReviewResponded'])).popupReviewResponded;
+      assert((flag === true) === (button === 3) && (await review()).attempt === 1,
+        'dismissal and rating history did not match the selected action');
+    }
+    await resetFirstOffer();
+  }
+  await fixture.mouse.click(first[6].x, first[6].y);
+  await waitFor('review deferral', async () => {
+    const remaining = (await review())?.after - Date.now();
+    return remaining > 13 * 86400000 && remaining <= 14 * 86400000;
+  });
+  await card.waitFor({ state: 'detached' });
+  await setLocalStorage(control, { youtubeReviewV1: { attempt: 1, after: Date.now() - 1 } });
+  await clickSkip();
+  await card.waitFor({ state: 'visible', timeout: 6000 });
+  await waitFor('deferred review impression', async () => (await review())?.attempt === 2);
+  const second = await controls();
+  assert(second.length === 7 && (await review()).attempt === 2, 'deferred invitation lost Maybe later');
+  await fixture.mouse.click(second[4].x, second[4].y);
+  const reviewUrl = browserTarget === 'edge' ? EDGE_REVIEW_URL : CHROME_REVIEW_URL;
+  const reviewTabId = await waitFor('YouTube review store destination', async () => {
+    const id = await getTabIdForUrl(control, reviewUrl);
+    return id >= 0 ? id : null;
+  });
+  assert((await getLocalStorage(control, ['popupReviewResponded'])).popupReviewResponded === true,
+    'YouTube response did not suppress the popup');
+  await control.evaluate(id => chrome.tabs.remove(id), reviewTabId);
+}
+
+async function armDailyVideo(fixture, control) {
+  const tabId = await getTabIdForUrl(control, fixture.url());
+  await control.evaluate(id => chrome.scripting.executeScript({
+    target: { tabId: id }, world: 'ISOLATED', func: () => {
+      const video = document.querySelector('#movie_player video');
+      video.className = 'html5-main-video';
+      video.playbackRate = 1.5;
+      let sampledAt = performance.now(), position = 0;
+      Object.defineProperties(video, {
+        duration: { value: 80 }, readyState: { value: 4 },
+        paused: { get: () => video.hasAttribute('data-fixture-paused') },
+        currentSrc: { get: () => video.dataset.stream || 'fixture' },
+        currentTime: { get: () => {
+          const now = performance.now();
+          if (!video.paused) position += (now - sampledAt) * video.playbackRate / 1000;
+          sampledAt = now;
+          return position;
+        } },
+      });
+    },
+  }), tabId);
+}
+
+async function checkDailySkip(fixture, control) {
+  const overlay = fixture.locator('#talon-youtube-ad-feedback');
+  const skip = overlay.locator('.talon-daily-skip');
+  const checkPlacement = async (reminder = false) => {
+    const centered = () => overlay.evaluate(node => {
+      const player = node.parentElement.getBoundingClientRect(), box = node.getBoundingClientRect();
+      return Math.abs(box.left + box.width/2 - player.left - player.width/2) < 1 &&
+        Math.abs(box.top + box.height/2 - player.top - player.height/2) < 1 && box.width >= 580 && box.height >= 155;
+    });
+    await waitFor('centered YouTube banner', centered);
+    await overlay.evaluate((node, reminder) => {
+      const player = node.parentElement;
+      Object.assign(player.style, reminder ? {width:'300px',height:'165px'} : {width:'400px',height:'225px'});
+      const button = document.createElement('button');
+      button.className = 'ytp-skip-ad-button';
+      button.id = 'fixture-raised-skip';
+      button.textContent = 'Skip';
+      button.style.cssText = 'position:absolute;bottom:70px;right:22px;width:86px;height:36px';
+      button.onclick = () => { button.dataset.clicked = 'yes'; };
+      player.append(button);
+    }, reminder);
+    await waitFor('native Skip remains clear', () => overlay.evaluate(node => {
+      const skip = document.getElementById('fixture-raised-skip').getBoundingClientRect();
+      const box = node.getBoundingClientRect();
+      const player = node.parentElement.getBoundingClientRect();
+      return (box.bottom < skip.top || box.top > skip.bottom) &&
+        box.top >= player.top && box.bottom <= player.bottom;
+    }));
+    const native = fixture.locator('#fixture-raised-skip');
+    await native.click({timeout:3000});
+    assert(await native.getAttribute('data-clicked') === 'yes', 'daily banner intercepted native Skip');
+    await native.evaluate(node => {
+      Object.assign(node.parentElement.style, {width:'640px',height:'360px'});
+      node.remove();
+    });
+    await waitFor('daily banner returns to center', centered);
+  };
+  const history = async () => (await getLocalStorage(control, ['youtubeDailySkipV1'])).youtubeDailySkipV1;
+  const tabId = await getTabIdForUrl(control, fixture.url());
+  const firstButton = await skip.elementHandle();
+  await fixture.locator('video').first().evaluate(v => v.setAttribute('data-fixture-paused', ''));
+  await sleep(650);
+  assert(await firstButton.evaluate(node => node.isConnected &&
+    node === document.querySelector('.talon-daily-skip')), 'paused ad replaced the daily button');
+  await checkPlacement(true);
+  await fixture.evaluate(() => {
+    // A hidden preview can precede the watch player, and a paused video
+    // can remain mounted alongside the ad that is actually playing.
+    const player = document.getElementById('movie_player');
+    const preview = document.createElement('div');
+    preview.id = 'fixture-preview';
+    preview.className = 'html5-video-player ad-showing';
+    preview.hidden = true;
+    player.before(preview);
+    const spare = document.createElement('video');
+    spare.id = 'fixture-paused-video';
+    spare.className = 'html5-main-video';
+    player.appendChild(spare);
+  });
+  await fixture.locator('video').first().evaluate(v => v.removeAttribute('data-fixture-paused'));
+  await skip.waitFor({state:'visible'});
+  assert(await firstButton.evaluate(node => node.isConnected), 'resume replaced the daily button');
+  await firstButton.dispose();
+  await skip.evaluate(button => button.click());
+  await sleep(450);
+  assert(!await history() && await fixture.evaluate(() => {
+    const video = document.querySelector('video');
+    return !video.muted && video.playbackRate === 1.5;
+  }), 'a synthetic click or automatic skip changed post-trial playback');
+  await checkPlacement();
+  if (reportPath && browserTarget === 'chrome' && !expectedMajor) {
+    await overlay.screenshot({path:path.join(path.dirname(reportPath), 'daily-skip.png')});
+  }
+  await skip.click();
+  await waitFor('manual skip start before interruption', () => fixture.evaluate(() =>
+    document.querySelector('video').playbackRate === 16));
+  await sleep(250);
+  await fixture.evaluate(() => {
+    const video = document.querySelector('video');
+    video.setAttribute('data-fixture-paused', '');
+    video.dispatchEvent(new Event('pause'));
+  });
+  await waitFor('interrupted manual skip refunded', async () => !await history() &&
+    await fixture.evaluate(() => {
+      const video = document.querySelector('video');
+      return !video.muted && video.playbackRate === 1.5;
+    }));
+  await fixture.evaluate(() => {
+    document.getElementById('fixture-preview').remove();
+    document.getElementById('fixture-paused-video').remove();
+  });
+  await fixture.locator('video').first().evaluate(v => v.removeAttribute('data-fixture-paused'));
+  await skip.click();
+  await waitFor('one requested acceleration', () => fixture.evaluate(() => {
+    const video = document.querySelector('video');
+    return video.muted && video.playbackRate === 16;
+  }));
+  await sleep(250);
+  await fixture.evaluate(() => document.getElementById('movie_player').classList.remove('ad-showing'));
+  await waitFor('post-trial playback restoration', () => fixture.evaluate(() => {
+    const video = document.querySelector('video');
+    return !video.muted && video.playbackRate === 1.5;
+  }));
+  await waitFor('completed manual skip counted after the break', async () =>
+    (await history())?.count === 1, {timeoutMs:5000, intervalMs:100});
+  await fixture.reload();
+  await fixture.locator('[data-daily="used"]').waitFor({state:'visible'});
+  assert(!await skip.count(), 'reloading granted another skip');
+  assert(await overlay.evaluate(node => {
+    const title = 'Talon Defender could skip ads like this';
+    const detail = node.querySelector('.talon-youtube-ad-feedback-detail');
+    const cta = node.querySelector('.talon-youtube-ad-feedback-cta');
+    const close = node.querySelector('.talon-daily-close');
+    const player = node.parentElement.getBoundingClientRect();
+    const bounds = node.getBoundingClientRect();
+    return node.querySelector('.talon-youtube-ad-feedback-title')?.textContent === title &&
+      node.getAttribute('aria-label') === title && node.getAttribute('aria-describedby') === detail?.id &&
+      detail?.textContent === "You've used today's free ad skip. Reactivate your protection to skip YouTube ads automatically." &&
+      detail.clientHeight > 0 && Math.abs(bounds.left + bounds.width/2 - player.left - player.width/2) < 1 &&
+      Math.abs(bounds.top + bounds.height/2 - player.top - player.height/2) < 1 &&
+      cta?.textContent === 'Restore Talon Defender' && cta.getAttribute('aria-label') === 'Restore Talon Defender (view plans)' &&
+      cta.href === 'https://talondefender.com/en/trial-expired/?source=youtube_expired_overlay' &&
+      [close, cta].every(control => {
+        const rect = control.getBoundingClientRect();
+        return document.elementFromPoint(rect.left + rect.width/2, rect.top + rect.height/2) === control;
+      });
+  }), 'expected the centered restore banner after using the daily skip');
+  await checkPlacement();
+  if (reportPath && browserTarget === 'chrome' && !expectedMajor) {
+    await overlay.screenshot({path:path.join(path.dirname(reportPath), 'daily-used.png')});
+  }
+  // Start a new simulated day with no Skip button. Add a control only
+  // after acceleration starts, and have it ignore the first activation.
+  await armDailyVideo(fixture, control);
+  await setLocalStorage(control, {youtubeDailySkipV1:{day:20000101, count:1}});
+  await skip.click();
+  await waitFor('manual skip awaiting a late control', () => fixture.evaluate(() =>
+    document.querySelector('video').playbackRate === 16));
+  await fixture.evaluate(() => {
+    const player = document.getElementById('movie_player');
+    const button = document.createElement('button');
+    button.textContent = 'Skip';
+    window.lateClicks = 0;
+    button.onclick = () => {
+      if (++window.lateClicks === 2) player.classList.remove('ad-showing');
+    };
+    player.append(button);
+  });
+  await waitFor('retry of an ignored late Skip', () => fixture.evaluate(() =>
+    window.lateClicks === 2 && !document.querySelector('.ad-showing')),
+    {timeoutMs:5500,intervalMs:100});
+  // Some breaks leave a sponsored card with its own Skip and an ended
+  // player. It can have a numbered ID and no legacy Skip button classes.
+  await fixture.evaluate(() => {
+    const player = document.getElementById('movie_player');
+    player.querySelector('video').setAttribute('data-fixture-paused', '');
+    const panel = document.createElement('div');
+    panel.id = 'video-interstitial-buttoned-centered:fixture';
+    const badge = document.createElement('span');
+    badge.id = 'ad-badge:12';
+    badge.textContent = 'Sponsored';
+    const other = document.createElement('button');
+    other.textContent = 'Learn more';
+    other.onclick = () => { window.wrongControl = true; };
+    const button = document.createElement('button');
+    button.id = 'skip-button:16';
+    button.textContent = 'Skip';
+    window.cardClicks = 0;
+    button.addEventListener('click', event => {
+      if (event.isTrusted === false) return;
+      window.cardClicks++;
+      panel.remove();
+    });
+    panel.append(badge, other, button);
+    player.append(panel);
+  });
+  await waitFor('sponsored card Skip over an inactive player', () => fixture.evaluate(() =>
+    window.cardClicks === 1), {timeoutMs:3500,intervalMs:50});
+  await waitFor('late Skip accounted for', async () => (await history())?.count === 2);
+  await sleep(2500);
+  await fixture.evaluate(() => document.getElementById('movie_player').classList.add('ad-showing'));
+  await fixture.locator('[data-daily="used"]').waitFor({state:'visible'});
+  await sleep(400);
+  assert(await fixture.evaluate(() => {
+    const video = document.querySelector('video');
+    return window.lateClicks === 2 && !window.wrongControl && window.cardClicks === 1 &&
+      !video.muted && video.playbackRate === 1.5;
+  }), 'manual skip carried over to the next ad');
+  // Start the two-ad case with no prior skips or review history. A single
+  // press must qualify only after the entire break and resumed playback.
+  await control.evaluate(async () => {
+    await chrome.storage.local.remove(['popupReviewResponded','youtubeReviewV1','youtubeDailySkipV1']);
+    await chrome.storage.session.remove(['youtubeDailyReviewV1','youtubeReviewDocument']);
+  });
+  // YouTube normally opens the watch page in the home page's document.
+  // Test the actual tab URL change with and without its custom event.
+  const watchUrl = fixture.url();
+  await fixture.goto(new URL('/', watchUrl).href);
+  await armDailyVideo(fixture, control);
+  await overlay.waitFor({state:'visible'});
+  assert(!await skip.count(), 'home page incorrectly offered a daily skip');
+  await fixture.evaluate(url => history.pushState({}, '', url), watchUrl);
+  await skip.waitFor({state:'visible', timeout:5000});
+  await fixture.evaluate(() => history.pushState({}, '', '/shorts/fixture'));
+  await skip.waitFor({state:'detached', timeout:5000});
+  await fixture.evaluate(url => {
+    history.pushState({}, '', url);
+    document.dispatchEvent(new CustomEvent('yt-navigate-finish', {bubbles:true}));
+  }, watchUrl);
+  await skip.waitFor({state:'visible'});
+  assert(await overlay.count() === 1, 'duplicate expired feedback after YouTube navigation');
+  await fixture.evaluate(() => {
+    const player = document.getElementById('movie_player');
+    window.dailyClicks = 0;
+    const badge = document.createElement('span');
+    badge.className = 'ytp-ad-badge';
+    badge.textContent = 'Ad 1 of 2';
+    player.append(badge);
+    const button = document.createElement('button');
+    button.className = 'ytp-skip-ad-button';
+    button.textContent = 'Skip';
+    button.disabled = true;
+    button.addEventListener('click', event => {
+      if (event.isTrusted === false) return;
+      window.dailyClicks++;
+      const video = player.querySelector('video');
+      window.dailyMedia = { rate:video.playbackRate, muted:video.muted };
+      button.hidden = true;
+      video.dataset.stream = 'resumed-content';
+      setTimeout(() => {
+        player.classList.remove('ad-showing');
+        video.dataset.stream = 'watch';
+      }, 1800);
+    });
+    player.append(button);
+  });
+  await skip.focus();
+  await fixture.keyboard.press('Enter');
+  await fixture.locator('[data-daily="handling"]').waitFor({state:'visible',timeout:5000});
+  await fixture.evaluate(() => document.dispatchEvent(new CustomEvent('yt-navigate-finish', {bubbles:true})));
+  await sleep(450);
+  assert(await fixture.evaluate(() => {
+    const v = document.querySelector('video');
+    return v.muted && v.playbackRate === 16 && !window.dailyClicks &&
+      !window.TalonYoutubePlayerGuardController;
+  }), 'daily skip fired during the countdown or started paid protection');
+  if (reportPath && browserTarget === 'chrome' && !expectedMajor) {
+    await overlay.screenshot({path:path.join(path.dirname(reportPath), 'daily-handling.png')});
+  }
+  await fixture.evaluate(() => { document.querySelector('.ytp-skip-ad-button').disabled = false; });
+  await waitFor('daily skip after YouTube countdown', () => fixture.evaluate(() => window.dailyClicks === 1),
+    {timeoutMs:4000,intervalMs:50});
+  await sleep(1300);
+  assert(await fixture.evaluate(() => {
+    const v = document.querySelector('video');
+    return v.dataset.stream === 'resumed-content' && window.dailyMedia.rate === 1.5 && !window.dailyMedia.muted &&
+      v.playbackRate === 1.5 && !v.muted && window.dailyClicks === 1;
+  }), 'daily native Skip did not receive and keep the original media state');
+  const card = fixture.locator('#talon-youtube-review');
+  await waitFor('content gap in the ad break', () => fixture.evaluate(() =>
+    document.querySelector('video').dataset.stream === 'watch'), {intervalMs:50});
+  await sleep(1100);
+  assert(!await card.count() && !await skip.count() && await fixture.evaluate(() => {
+    const video = document.querySelector('video');
+    return !video.muted && video.playbackRate === 1.5 && window.dailyClicks === 1;
+  }), 'free skip touched content or prompted between two ads');
+  await fixture.evaluate(() => {
+    const player = document.getElementById('movie_player');
+    player.querySelector('video').dataset.stream = 'ad-two';
+    player.querySelector('.ytp-ad-badge').textContent = 'Ad 2 of 2';
+    player.classList.add('ad-showing');
+  });
+  await waitFor('second ad accelerated with the original gesture', () => fixture.evaluate(() => {
+    const video = document.querySelector('video');
+    return video.muted && video.playbackRate === 16 && window.dailyClicks === 1;
+  }), {timeoutMs:3000,intervalMs:50});
+  assert(!await skip.count(), 'the second ad required another manual skip');
+  await sleep(400);
+  await fixture.evaluate(() => {
+    const player = document.getElementById('movie_player');
+    const second = document.createElement('button');
+    second.className = 'ytp-skip-ad-button';
+    second.textContent = 'Skip';
+    second.addEventListener('click', event => {
+      if (event.isTrusted === false) return;
+      const video = player.querySelector('video');
+      window.dailySecondMedia = {rate:video.playbackRate, muted:video.muted};
+      window.dailyClicks++;
+      second.hidden = true;
+      player.classList.remove('ad-showing');
+      video.dataset.stream = 'watch';
+    });
+    player.append(second);
+  });
+  await waitFor('late native Skip on the second ad', () => fixture.evaluate(() =>
+    window.dailyClicks === 2 && window.dailySecondMedia.rate === 1.5 && !window.dailySecondMedia.muted),
+    {timeoutMs:3000,intervalMs:50});
+  await card.waitFor({state:'visible', timeout:7000});
+  assert((await history())?.count === 1, 'the first free skip must qualify on its own');
+  await waitFor('first free skip review impression', async () =>
+    (await getLocalStorage(control, ['youtubeReviewV1'])).youtubeReviewV1?.attempt === 1);
+  const title = await control.evaluate(async id => {
+    const [response] = await chrome.scripting.executeScript({
+      target: { tabId: id }, func: () => chrome.dom.openOrClosedShadowRoot(
+        document.getElementById('talon-youtube-review')).querySelector('header span').textContent,
+    });
+    return response.result;
+  }, tabId);
+  assert(title === 'Back to your video!', 'unexpected free skip review message');
+  assert(await fixture.evaluate(() => window.dailyClicks === 2), 'expected one native activation per ad');
+  if (reportPath && browserTarget === 'chrome' && !expectedMajor) {
+    await card.screenshot({path:path.join(path.dirname(reportPath), 'daily-review.png')});
+  }
+  await setLocalStorage(control, {popupReviewResponded:true});
+  await card.waitFor({state:'detached'});
+  await waitFor('closed card released the review grant', () => control.evaluate(async () =>
+    !(await chrome.storage.session.get('youtubeReviewDocument')).youtubeReviewDocument));
+  await control.evaluate(() => chrome.storage.local.remove('youtubeReviewV1'));
+  await fixture.reload();
+  await fixture.locator('[data-daily="used"]').waitFor({state:'visible'});
+  assert(!await skip.count() && await getRegisteredContentScriptCount(control) === 0,
+    'a review changed skip access or registered automatic protection');
+}
+
 const runYouTubePolicySmoke = async (context, control) => {
   const feedbackCopy = await control.evaluate(() => Object.fromEntries([
     'ActiveTitle', 'ActiveDetail', 'ActiveAria', 'ExpiredTitle', 'ExpiredDetail',
@@ -993,7 +2154,7 @@ const runYouTubePolicySmoke = async (context, control) => {
   const allowedFixture = await context.newPage();
   const checkNarrowFeedback = async () => {
     await fixture.evaluate(() => Object.assign(document.getElementById('movie_player').style,
-      { width: '320px', height: '180px' }));
+      { width: '300px', height: '165px', whiteSpace: 'nowrap' }));
     await waitFor('YouTube feedback fits a narrow player in a desktop window', () => fixture.evaluate(() => {
       const player = document.getElementById('movie_player').getBoundingClientRect();
       const overlay = document.getElementById('talon-youtube-ad-feedback');
@@ -1001,15 +2162,19 @@ const runYouTubePolicySmoke = async (context, control) => {
       const bounds = overlay.getBoundingClientRect();
       return bounds.width > 0 && bounds.left >= player.left && bounds.right <= player.right &&
         bounds.top >= player.top && bounds.bottom <= player.bottom &&
-        Array.from(overlay.querySelectorAll('a, .talon-youtube-ad-feedback-title')).every(element => {
+        (!overlay.dataset.daily ||
+          getComputedStyle(overlay.querySelector('.talon-youtube-ad-feedback-copy')).whiteSpace === 'normal') &&
+        Array.from(overlay.querySelectorAll('button, a, .talon-youtube-ad-feedback-title')).every(element => {
           if (getComputedStyle(element).display === 'none') { return true; }
           const rect = element.getBoundingClientRect();
+          if (element.matches('button, a') &&
+              document.elementFromPoint(rect.x + rect.width/2, rect.y + rect.height/2) !== element) return false;
           return rect.left >= bounds.left && rect.right <= bounds.right &&
-            rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+            rect.top >= bounds.top && rect.bottom <= bounds.bottom && element.scrollWidth <= element.clientWidth + 1;
         });
     }));
     await fixture.evaluate(() => Object.assign(document.getElementById('movie_player').style,
-      { width: '640px', height: '360px' }));
+      { width: '640px', height: '360px', whiteSpace: '' }));
   };
   try {
     const extensionId = new URL(control.url()).hostname;
@@ -1086,6 +2251,8 @@ const runYouTubePolicySmoke = async (context, control) => {
         parent.append(button);
       };
       addControl(document.body, 'Skip', 'outside');
+      addControl(document.body, 'Skip ads with Premium', 'outside');
+      addControl(document.body, 'How to skip ads on YouTube', 'outside');
       addControl(player, 'Skip navigation', 'navigation');
       addControl(player, 'Skip', 'plain');
     });
@@ -1100,6 +2267,9 @@ const runYouTubePolicySmoke = async (context, control) => {
       empty.className = 'ytp-ad-skip-button-container';
       empty.style.cssText = 'width:80px;height:24px;';
       empty.addEventListener('click', () => { window.fixtureSkipCounts.empty += 1; });
+      const unrelated = document.createElement('button');
+      unrelated.textContent = 'Learn more';
+      empty.append(unrelated);
       const button = document.createElement('button');
       button.className = 'ytp-skip-ad-button';
       button.textContent = 'Skip ads';
@@ -1110,6 +2280,16 @@ const runYouTubePolicySmoke = async (context, control) => {
         const video = player.querySelector('video');
         window.fixtureSkipMediaState = { rate: video.playbackRate, muted: video.muted };
         button.hidden = true;
+        // Sample relative to the click. Driver polling can outlast this ad.
+        window.fixtureHandoff = new Promise(resolve => setTimeout(() => {
+          const feedback = document.getElementById('talon-youtube-ad-feedback');
+          resolve({
+            duringAd: player.classList.contains('ad-showing'),
+            restored: video.playbackRate === 1 && video.muted === false,
+            continuous: window.fixtureFeedbackRemovals === 0 && feedback !== null &&
+              feedback === window.fixtureFeedbackElement && feedback.getClientRects().length > 0,
+          });
+        }, 500));
         // Native media switching can precede ad-class teardown.
         setTimeout(() => player.classList.remove('ad-showing'), 800);
       });
@@ -1124,14 +2304,12 @@ const runYouTubePolicySmoke = async (context, control) => {
     assert(await fixture.evaluate(() => window.fixtureSkipMediaState.rate === 1 &&
       window.fixtureSkipMediaState.muted === false),
     'YouTube native Skip received accelerated or muted media');
-    await sleep(500);
-    assert(await fixture.evaluate(() => document.querySelector('video').playbackRate === 1 &&
-      document.querySelector('video').muted === false),
-    'YouTube reapplied ad acceleration during the asynchronous Skip transition');
-    assert(await fixture.evaluate(() => window.fixtureFeedbackRemovals === 0 &&
-      document.getElementById('talon-youtube-ad-feedback') === window.fixtureFeedbackElement &&
-      window.fixtureFeedbackElement.getClientRects().length > 0),
-    'YouTube feedback disappeared or restarted between ad acceleration and native Skip');
+    const handoff = await fixture.evaluate(() => window.fixtureHandoff);
+    assert(handoff.duringAd, 'YouTube Skip transition was sampled after the ad ended');
+    assert(handoff.restored,
+      'YouTube reapplied ad acceleration during the asynchronous Skip transition');
+    assert(handoff.continuous,
+      'YouTube feedback disappeared or restarted between ad acceleration and native Skip');
     await fixture.evaluate(() => window.fixtureFeedbackObserver.disconnect());
     await fixture.evaluate(() => {
       const player = document.getElementById('movie_player');
@@ -1215,6 +2393,7 @@ const runYouTubePolicySmoke = async (context, control) => {
     assert(await fixture.evaluate(() => window.TalonYoutubePlayerGuardController?.revision === 2),
       'YouTube migration did not complete after natural navigation');
     await allowedFixture.goto(`${allowedOrigin}/watch?v=local-policy-test`);
+    await fixture.bringToFront();
     const expired = {
       trialStartMs: Date.now() - 8 * 24 * 60 * 60 * 1000,
       trialEndMs: Date.now() - 24 * 60 * 60 * 1000,
@@ -1227,24 +2406,80 @@ const runYouTubePolicySmoke = async (context, control) => {
     await waitFor('YouTube entitlement teardown', () => fixture.evaluate(() =>
       window.TalonYoutubePlayerGuardController?.isActive?.() === false &&
       document.querySelector('video').playbackRate === 1));
-    await waitFor('YouTube expired feedback', () => fixture.evaluate(expected => {
+    await armDailyVideo(fixture, control);
+    await waitFor('YouTube expired feedback', () => fixture.evaluate(() => {
       const overlay = document.getElementById('talon-youtube-ad-feedback');
       const cta = overlay?.querySelector('.talon-youtube-ad-feedback-cta');
-      return overlay?.dataset.mode === 'expired' && cta?.textContent === expected.RestoreButton &&
-        cta.getAttribute('aria-label') === expected.RestoreAria &&
-        overlay.querySelector('.talon-youtube-ad-feedback-title')?.textContent === expected.ExpiredTitle &&
-        overlay.querySelector('.talon-youtube-ad-feedback-detail')?.textContent === expected.ExpiredDetail &&
-        overlay.getAttribute('aria-label') === expected.ExpiredAria &&
+      return overlay?.dataset.mode === 'expired' && overlay.dataset.daily === 'ready' &&
+        cta?.textContent === 'Skip Unlimited Ads' && cta.getAttribute('aria-label') === cta.textContent &&
+        overlay.querySelector('.talon-daily-skip')?.textContent === 'Skip Ad for Free' &&
+        overlay.getAttribute('aria-label') === 'Talon Defender. Want to skip this YouTube ad?' &&
         cta.getClientRects().length > 0 && getComputedStyle(cta).pointerEvents === 'auto' &&
-        new URL(cta.href).searchParams.get('source') === 'youtube_expired_overlay';
-    }, feedbackCopy));
+        cta.href === 'https://talondefender.com/en/trial-expired/?source=youtube_expired_overlay';
+    }));
     await checkNarrowFeedback();
     await fixture.evaluate(() => document.getElementById('movie_player').classList.remove('ad-showing'));
     await waitFor('YouTube expired feedback clears after ad', () => fixture.evaluate(() =>
       document.getElementById('talon-youtube-ad-feedback') === null));
-    await fixture.evaluate(() => document.getElementById('movie_player').classList.add('ad-showing'));
+    // A returning ad marker can display the daily action. It cannot
+    // accelerate the movie or grant a playback request by itself.
+    const blink = await control.evaluate(async id => {
+      const [row] = await chrome.scripting.executeScript({target:{tabId:id}, func:() => {
+        const player = document.getElementById('movie_player');
+        const observer = globalThis.TalonYoutubeEntitlementObserverController;
+        player.classList.add('ad-showing');
+        observer.tick();
+        const video = player.querySelector('video');
+        const safe = !!player.querySelector('.talon-daily-skip') &&
+          !observer.takeDailyRequest() && !video.muted && video.playbackRate === 1.5;
+        player.classList.remove('ad-showing');
+        observer.tick();
+        return safe;
+      }});
+      return row.result;
+    }, await getTabIdForUrl(control, fixture.url()));
+    assert(blink, 'an ad marker blink changed playback or the daily action');
+    await fixture.evaluate(() => {
+      document.querySelector('video').dataset.stream = 'next-ad';
+      document.getElementById('movie_player').classList.add('ad-showing');
+    });
     await waitFor('YouTube expired feedback returns for next ad', () => fixture.evaluate(() =>
       document.getElementById('talon-youtube-ad-feedback')?.dataset.mode === 'expired'));
+    // YouTube can reuse a player across watch pages and show the new
+    // clip before providing a plain ad label without a countdown.
+    const watchAddress = fixture.url();
+    await fixture.evaluate(() => {
+      document.getElementById('movie_player').classList.remove('ad-showing');
+      history.replaceState({}, '', '/watch?v=later-video');
+      document.querySelector('video').dataset.stream = 'later-clip';
+      document.dispatchEvent(new Event('yt-navigate-finish'));
+    });
+    await fixture.locator('#talon-youtube-ad-feedback').waitFor({state:'detached'});
+    await sleep(3500);
+    await fixture.evaluate(() => {
+      const player = document.getElementById('movie_player');
+      player.insertAdjacentHTML('beforeend', '<span class="ytp-ad-badge">Ad</span>');
+      player.classList.add('ad-showing');
+    });
+    const offer = fixture.locator('#talon-youtube-ad-feedback[data-daily="ready"]');
+    await offer.waitFor({state:'visible',timeout:5000});
+    assert(await offer.evaluate(root => {
+      const video = document.querySelector('video');
+      return root.getAttribute('aria-label') === 'Talon Defender. Want to skip this YouTube ad?' &&
+        root.querySelector('a')?.textContent === 'Skip Unlimited Ads' &&
+        root.querySelector('.talon-daily-skip')?.textContent === 'Skip Ad for Free' &&
+        !video.muted && video.playbackRate === 1.5;
+    }), 'a late label changed the free banner or playback');
+    await offer.locator('.talon-daily-close').click();
+    await sleep(750);
+    assert(!await fixture.locator('#talon-youtube-ad-feedback').count(), 'dismissed offer reopened on the same ad');
+    await fixture.evaluate(url => {
+      document.querySelector('.ytp-ad-badge').remove();
+      document.querySelector('video').dataset.stream = 'new-break';
+      history.replaceState({}, '', url);
+      document.dispatchEvent(new Event('yt-navigate-finish'));
+    }, watchAddress);
+    await fixture.locator('#talon-youtube-ad-feedback').waitFor({state:'visible',timeout:5000});
     assert(await allowedFixture.evaluate(() => document.getElementById('talon-youtube-ad-feedback') === null &&
       document.querySelector('video').playbackRate === 1), 'Expired observer ignored an existing Allowed Sites choice');
     await allowedFixture.reload();
@@ -1255,8 +2490,10 @@ const runYouTubePolicySmoke = async (context, control) => {
     await fixture.reload();
     assert(await fixture.evaluate(() => window.TalonYoutubePlayerGuardController === undefined &&
       window.fixtureInlineValue === 'probe'), 'Expired entitlement injected YouTube guard');
+    await armDailyVideo(fixture, control);
     await waitFor('YouTube expired feedback after navigation', () => fixture.evaluate(() =>
       document.getElementById('talon-youtube-ad-feedback')?.dataset.mode === 'expired'));
+    await checkDailySkip(fixture, control);
     await writeEntitlementState(control, { local: entitlementBefore, sync: syncBefore });
     await waitFor('YouTube restored entitlement', async () =>
       (await sendRuntimeMessage(control, { what: 'getEntitlementStatus' }))?.status === 'trial');
@@ -1266,6 +2503,7 @@ const runYouTubePolicySmoke = async (context, control) => {
       document.getElementById('talon-youtube-ad-feedback')?.dataset.mode === 'protected'));
     assert(await fixture.evaluate(() => document.querySelectorAll('#talon-youtube-ad-feedback').length === 1),
       'YouTube entitlement restoration left duplicate feedback');
+    await checkYoutubeReview(fixture, control);
     const entitlementAfter = (await getLocalStorage(control, ['talonEntitlement'])).talonEntitlement;
     assert(entitlementAfter.deviceId === entitlementBefore.deviceId &&
       entitlementAfter.trialStartMs === entitlementBefore.trialStartMs &&

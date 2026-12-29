@@ -1,3 +1,119 @@
+## Talon Defender 0.1.30
+
+The toolbar popup reserves the status area during the first protection check. After 180 ms it shows the localized checking message. A failed read, failed registration or a check still pending at 2.5 seconds shows the unavailable state until verification succeeds. The cached switch remains responsive.
+
+On startup the worker asks open YouTube tabs to acknowledge the policy refresh. If the observer is missing, it restores the manifest presentation scripts only in the same active top document. The replacement renderer uses separate controls and hides the previous expired banner while the old page lives. Later updates retire invalidated observer timers. The daily button still requires a user click and an authorized policy.
+
+The expired-trial banner uses the same row placement as the Chrome Web Store build. Ordinary ads get a right-aligned row before the reserved area. Floated, inline, fixed and absolutely positioned placements and grid or horizontal flex cells host their own row. The button does not track the embedded frame or switch sides during scrolling. The row above a sticky ad can scroll out of view. Hiding adjacent ads releases the shared reservation until another ad, story or control needs it.
+
+When an ad changes height, the row releases excess space or makes room for the taller ad. Copying an ad container restores its original spacing before the preview attaches a new button. Separate ad units sharing a publisher label each have a control beside their own slot. The button follows the visibility of its slot even if the surrounding reservation stays visible.
+
+When a watch player switches directly to a shorter ad on another video, the daily offer can return after a new first-ad badge, a moving countdown consistent with playback and a fresh native Skip button appear together. This path requires a new viewer click and uses the native control. A gesture cannot carry over from the previous watch page.
+
+The worker schedules a check at the end of paid access, including any longer grace period. It rechecks current access before changing protection. An active trial can continue after paid access ends. The expired YouTube offer waits for automatic protection to finish shutting down.
+
+The toolbar popup and Settings recheck protection at the trial or paid deadline and when a view resumes after that deadline. The popup discards outdated access snapshots. Settings follows changes to paid and grace dates even when access stays paid. Both views use the localized active license message once the paid date has passed and grace still applies.
+
+Closing a YouTube banner keeps it hidden through a brief replacement of both the player and video if the same ad source continues at a matching position. A replacement never inherits permission to skip.
+
+If the opening video was already playing without ad markers, a matching first countdown alone cannot trigger a speed change or daily offer. Both modes wait for a media change or an advancing countdown. An independently confirmed native Skip control remains usable.
+
+The post-trial YouTube and banner upgrade links open the trial-expired page in the browser's supported language. The existing source tags distinguish the two overlays and scheduled reminders. Clicking “Skip Ad for Free” stays in the player.
+
+The first reminder is scheduled about two minutes after expiry. Its successful opening schedules one follow-up seven days later. Each subsequent successful reminder starts a 30-day interval. Profiles with a previous timestamp and no follow-up flag use 30 days from their last reminder. Active trials and paid access cancel the reminder. The seven-day trial and daily allowance are unchanged.
+
+Worker restarts and status checks keep the earlier pending reminder deadline. If a reminder tab opens and the local save fails, the worker remembers its timestamp and follow-up state in session storage and retries the save on the next check. A failed tab opening leaves the reminder eligible for retry.
+
+The daily allowance controls the centered watch-page banner after trial expiry. A visible ad marker can display “Skip Ad for Free” before playback is confirmed. The same button stays mounted and keeps keyboard focus through buffering, changes to the ad label and a second ad in the same player. Presentation can bridge a missing marker for up to 750 ms from the last observation on the same media. This does not extend playback authorization. A confirmed daily use changes the banner on subsequent breaks. Another tab’s reservation temporarily suppresses the action until the allowance is known.
+
+An early click shows the handling message while it waits locally for up to eight seconds. Only an eligible ad can start the background request. The click expires on loss of focus, a hidden tab, a different watch video or player, dismissal, a policy change or the end of the break. The first ad loading over a known intro needs independent confirmation. An expired wait leaves the allowance intact and cannot trigger a review.
+
+A short clip can begin before the player labels it as the first ad in a pair. During startup both playback controllers also recognize a visible ad badge with a Skip preview when there is no number or countdown. The player must be marked as showing an ad. Without a countdown, acceleration requires a second observation of the same clip with advancing playback. A free click can wait for this confirmation on the original clip. When a countdown appears, the normal timer checks apply. An enabled YouTube Skip control on a marked player can be used independently of an ordinal or timer without authorizing acceleration.
+
+Both YouTube controllers watch for the start of ordinary playback between polls. When the first ad label arrives after playback starts on a clip longer than two minutes, the countdown must match the remaining media time within one second at both observations and advance with playback. A shorter ad countdown over a long program cannot qualify on progress alone. A countdown longer than the available opening media by more than one second cannot by itself trigger acceleration or the daily action. A short clip that starts with an ad marker can still play as an ad without a clock. The centered banner moves or shrinks to leave YouTube’s Skip button accessible.
+
+A constrained ad area can gain room for one control row to keep the ad and the next story accessible. The extension restores the space when it removes the row. Allowed Sites rejects repeated trailing periods. The popup shows an unavailable status for those addresses.
+
+Both YouTube controllers remember ordinary playback before a break. If an ad indicator arrives late, a replacement clip needs a matching countdown and first-ad position during its opening seconds. A short pre-roll inside the initial stream can have a separate countdown. Both clocks must advance together before the controllers can accelerate that stream. The daily action can use a genuine native control without changing the movie's speed. An authorized daily action waits through a badge-only transition with a reset countdown for the second native control. An unconfirmed transition cannot start a review.
+
+After a manual hide, Talon Defender watches the ad reservation for changes to feedback actions, including actions already present when the viewer clicked. It preserves links, controls, articles and independent ads. The button uses the ad reservation when the publisher changes or replaces the creative. Window capture protects the extension controls from sponsor containers while preserving native checkout and window release handling.
+
+The free YouTube offer and the playback controllers share the ad-position reader. The eligible active watch page loads the reader before a click. A change to caption or accessibility text alone carries no authority to skip new media. If the ad class remains present, an advancing ad position with a countdown or a fresh native Skip control with a countdown reset can qualify the second ad. The viewer must still click to start a free skip.
+
+The third-hide message stays inline for ordinary banners. Pinned and offset placements use the viewport edge nearest the clicked control. Message controls isolate publisher clicks, and the activation link keeps its normal browser action.
+
+A short history of ad observations protects ordinary playback when YouTube replaces both the player and video. A replacement needs fresh evidence. No daily gesture carries over. The daily offer recognizes additional native Skip buttons and can recognize a returning button that went inactive during the marker gap. Automatic review invitations wait 2.2 seconds for an unknown or unfinished ad sequence and one second after a known final ad.
+
+Banner Hide controls check animated visibility and exclude empty and plaintext-only editable regions. Allowed Sites asks for a separate confirmation of the first hostname when a filename or trailing text resembles a second domain, including after a query or fragment.
+
+YouTube handling recognizes a watch player that replaces a hidden player around the same video. A redrawn badge with unchanged text does not by itself identify a new ad. When the ad marker returns late, a new native Skip button and a reset or advancing countdown can confirm a new stream for the daily offer. Skip handling defers to the browser for one-time listeners, ancestor capture listeners and click properties.
+
+The manual Hide control withdraws when a banner or its container becomes transparent or hidden. Allowed Sites previews normalized hostnames and checks for another site pasted after a URL path.
+
+Automatic and daily YouTube handling preserve the previous ad's media identity when the watch player is rebuilt. A brief return of the ad indicator over the same playing video does not create a new daily offer. A visible badge and a running countdown in the same player can support native Skip handling on a second ad without the usual player class.
+
+Banner controls inside fixed placements and sponsored tiles use a local stacking context. Changes to the surrounding dialog, inert or editable state trigger a fresh check of that branch. Allowed Sites rejects malformed scheme prefixes and pasted lists of web addresses before saving an exception.
+
+The daily YouTube offer tracks the media that was playing when it appeared. It ignores a carried ad marker on a replacement video. A reused badge with a fresh label, new source and visible countdown can identify a second ad. Skip handling leaves unrelated dialog actions and disabled controls alone and respects listener order and immediate cancellation.
+
+When a page returns from the browser’s back-forward cache, the manual display ad preview checks eligibility again before restoring hidden placements. A new page load starts with no manual hides.
+
+Automatic YouTube skipping can retry a new native Skip button once on an advancing second stream without an ad number. After a watch change and a short gap in the old ad marker, a new source, fresh badge and visible countdown can identify a new pre-roll. Both modes can confirm a short forward jump in the last second through resumed playback. A review counts as shown only when its controls are reachable.
+
+Hiding a sponsored recommendation preserves nearby articles, controls and text. A collapsed row reopens when the publisher inserts a story.
+
+IPv6 site exceptions now use exact address patterns. The popup checks startup and script registration before showing protection as active. A missing or failed registration shows the localized unavailable status until recovery.
+
+The YouTube controllers preserve keyboard focus and normal playback when a marker returns after an accelerated ad. A new stream can reuse a detached Skip button or a button inside a temporarily disabled slot. The daily allowance follows a completed forward skip across navigation. Both controllers check sponsored card countdowns, and rebuilding the same card preserves daily attempts.
+
+A watch ID change alone cannot turn an unchanged ad marker into a new ad. Replacing the media releases acceleration and muting immediately. Automatic skipping prioritizes the watch player and keeps separate retry timing for previews. Both modes honor removed button listeners and check the visible inline ad countdown before crediting a skip. A viewer dismissal follows the same playing ad when only its wrapper changes.
+
+During a global pause, the popup retains explicit protection choices for a host and its parent through resume. A collapsed display ad wrapper releases a label that becomes ordinary text or an interactive control.
+
+On YouTube, a fresh ad signal allows handling on the newly selected video. After a Skip on the same stream, a returning marker alone cannot accelerate advancing content. A native control can become available again across a marker gap. A previously paired badge that stays visible by itself cannot extend automatic handling. The daily action pauses during navigation and resumes only for the same watch video, player and ad. End-card retries share the earliest observed countdown bound.
+
+During a global pause, an explicitly allowed host inside a protected parent has an exact exception in browser network rules and registered scripts. The normal domain rules return on resume. Settings accepts single hostnames or HTTP and HTTPS URLs and rejects unsupported schemes and lists. Display ad previews track the inner placement when neighboring links or buttons share the publisher's layout.
+
+When protection is paused, allowing a protected site saves the exception for resume. If a parent domain must change, the popup names it and asks first. Only HTTP and HTTPS pages can be selected. The display ad preview limits hiding to the ad when an article shares its container.
+
+Both YouTube modes check for new ad evidence when a marker returns during the transition to content. A failed button callback can fall back to a normal click. A flickering sponsored label on the same end card preserves the current attempt. The daily offer also recognizes a visible ad badge on the watch player. Automatic review counting checks actual playback progress for acceleration and waits for a known second ad.
+
+The popup and Settings normalize final dots and show a translated explanation for built-in exceptions. New Allowed Sites entries reject listed public suffixes. Existing entries can be reviewed and removed. During a global pause, the popup checks saved parent exceptions before offering to enable protection for the affected domain.
+
+A brief loss of an ad marker keeps the original attempt and cooldown on the same stream. A Skip that reaches the end early can use the daily allowance. Automatic review eligibility checks the transition against the expected natural ending. The invitation follows the watch video across timestamp and fragment changes.
+
+The automatic status message follows the player being handled. The interactive card intercepts clicks on its text, logo and padding. Ad position parsing also recognizes Italian, Dutch, Scandinavian, Japanese and Korean forms. A position change alone cannot authorize acceleration of a replacement stream.
+
+Settings and the popup share the saved pause format. Settings shows the sites due to return after a pause and explains how to resume editing. Each edit uses the revision the viewer saw. Removal changes only the named entry. A conflict refreshes the list without repeating the edit. New entries preserve the hostname, including `www.`, and reject global pause markers. Existing entries keep their original scope.
+
+Both trial labels update at the next change in the displayed units and when returning to the view. The background still controls access and expiry.
+
+The daily skip checks for an early transition after a click or measured playback progress beyond the original rate. An ignored click followed by an ordinary ending leaves the allowance and review history unchanged. A successful first ad still counts once for the break. Timestamp, playlist and fragment changes on the same watch video preserve the request. A different video cancels it. Closing either daily message hides it across a brief break in the ad marker on the same player.
+
+Global pause and resume apply changes to explicit site entries. An allowed site can stay off when the global default changes back to on. Turning protection on for a subdomain covered by a parent exception requires confirmation of the parent domain. A settings change during confirmation invalidates the request.
+
+The popup and Settings share the trial countdown. They show days and hours on longer trials, use the translation catalog for time units and show a localized message in the last minute. Trial dates and eligibility are unchanged.
+
+After a media change during the same ad break, both YouTube modes can recognize a native Skip control that became unavailable and returned on the same player. A continuously visible old button remains ineligible. The general ad filter protects the main video and its player. Interruption notices release their styling when reused. The watch player determines review timing independently of previews.
+
+The worker checks the packaged file inventory in the same order used at build time, independent of browser language. File fingerprints are still verified.
+
+Both YouTube modes check that a Skip control belongs to a player with an ad marker or a sponsored end card. A wrapper cannot authorize unrelated controls inside it. If the media source changes or a clicked Skip control disappears while the ad marker lingers, Talon Defender preserves normal playback. It can still activate a fresh Skip control. A new ad marker after a gap, an advancing ad position with a stream change, or a restarted countdown with a stream change can confirm another ad.
+
+An unfinished daily skip keeps the previous completed record intact. The temporary reservation pairs a local identifier and deadline with a browser session entry. It survives a service worker restart, expires after 40 seconds and becomes inactive when the browser session ends. If session storage is unavailable, the deadline still applies. Only a completed skip updates the day and count.
+
+The worker reserves a review opportunity for one document for up to ten seconds. Only a card that the player has attached and checked for visibility counts as an impression. A cancellation before display leaves review history unchanged.
+
+When a viewer opens a video from YouTube’s home page without a page reload, the daily skip and review prompt use the browser’s current tab address. The address must belong to the same origin as the original document. Moving away from the watch page removes the offer, even if YouTube omits its navigation event. The observer distinguishes a new video from a late navigation event for the same video. A hidden preview or a second paused video does not suppress the offer on the playing watch video.
+
+When another tab reserves or refunds the free skip, the observer discards stale availability checks. A break in progress can finish across local midnight before the next day’s availability is checked. Changes to protection, site settings or eligibility still take effect immediately.
+
+Trial and paid users keep automatic protection. Once the trial has expired and protection is inactive, the viewer can choose “Skip Ad for Free” on a playing ad on a desktop YouTube watch page. The localized overlay asks “Want to skip this YouTube ad?” The free offer includes a “Skip Unlimited Ads” link. After the skip is used, a centered banner says “Talon Defender could skip ads like this” and “You've used today's free ad skip. Reactivate your protection to skip YouTube ads automatically.” Its “Restore Talon Defender” button opens the localized trial-expired page. The background checks the active document, entitlement and site settings before reserving the day’s skip across tabs in this profile. While the offer is available, a page script can record the player’s Skip callbacks without changing playback. One press starts a bounded check for the same Skip controls used by automatic protection, including controls that appear after a countdown. One daily use covers the current break. It follows a change of ad source, video element, countdown or position on the same player. A 2.2-second gap allows for a second ad after a brief return to normal playback. Playback settings are restored during the gap, before a Skip activation and at cancellation. A sponsored end card can also expose its own Skip control when the underlying video is no longer playing. An ineffective click can be retried twice per ad. Once authorized, the attempt ends on navigation, loss of visibility or focus, or after 28 seconds at most. Failed attempts restore the allowance. The local record contains the last date used and a count capped at three. Availability resets at local midnight. No review is required.
+
+A separate top-right review card can appear after five automatically handled breaks over at least two local dates or after the first successful free skip. The free-skip card says “Back to your video!” after the entire break ends and the video plays for one second. The card excludes hidden tabs, private browsing, live content, fullscreen, picture-in-picture, Shorts, embeds and players without enough visible space.
+
+The toolbar popup, YouTube and manual banner hides share one review schedule per browser profile. An expired user can receive an inline review after five successful manual hides across two local dates, except on every third hide when the activation message takes priority. The worker serializes reservations across tabs and binds each response to its document. Closing a review or responding ends invitations. Each timeout waits 30 days and each “Maybe later” waits 14 days. An interrupted card releases its reservation. Previously closed or timed-out cards without a deadline remain suppressed because older versions recorded the same state for both. Earlier deferral deadlines and earlier responses are honored. Review history excludes URLs, video names and scores.
+
 ## Talon Defender 0.1.29
 
 Talon Defender can reduce the delay after accelerated pre-roll ads on desktop YouTube watch pages. It requires an eligible visible player, a matching response from the same watch page and a confirmed transition to an empty video. It skips playlists, live streams, explicit offsets, data-saving connections and unsupported player configurations. No new permissions, settings or external services are required. The behavior depends on YouTube’s current page format and player methods. A short start measurement alone cannot qualify a release.
@@ -8,7 +124,9 @@ The December 6 revision uses enabled, site-specific cosmetic ad-container rules 
 
 Manual hides share the automatic cleanup selectors for ad reservations. A click can collapse a labeled placement around one ad, including its reserved space while the creative is empty or being replaced. Sibling ads and editorial content remain independent.
 
-In an expired trial, every third manual banner hide shows the inline activation message. Its activation link opens localized checkout with `source=banner_expired_overlay`. The count carries across tabs, sites and browser restarts. Existing profiles keep their accumulated hides when they reload the preview.
+In an expired trial, every third manual banner hide shows the inline activation message. Its activation link opens the localized trial-expired page with `source=banner_expired_overlay`. The count carries across tabs, sites and browser restarts. Existing profiles keep their accumulated hides when they reload the preview.
+
+The activation message dismisses itself after eight seconds in the visible tab and a 300 ms fade. Hovering or focusing the message pauses the countdown and restores its opacity during a fade. Reduced motion skips the fade. Dismissal clears the message and leaves the ad collapsed.
 
 ## Local candidate 0.1.26 (December 5, 2026)
 

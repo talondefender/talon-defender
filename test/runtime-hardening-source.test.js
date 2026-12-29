@@ -2114,11 +2114,17 @@ test('compact popup snapshot stays neutral before startup without reading manage
     let coreReady = false;
     const isStartupCoreReady = () => coreReady;
     const sanitizeModeHostname = hostname => hostname;
+    const CONTENT_SCRIPT_REGISTRATION_MUTATION_JOURNAL_KEY = 'journal';
+    const isDurableDirtyMarker = value => value !== undefined && value !== false;
+    let diagnostics = {ok:true}, journal;
+    const readInjectableSyncDiagnostics = async () => diagnostics;
+    const readLocalStrict = async () => journal;
     ${summarySource}
     return {
       read: readPopupPanelSummary,
       hydrate: () => { entitlementInitialized = true; },
       ready: () => { coreReady = true; },
+      registration: (result, pending) => { diagnostics = result; journal = pending; },
     };
   `);
   const harness = build({
@@ -2142,6 +2148,13 @@ test('compact popup snapshot stays neutral before startup without reading manage
   assert.equal(ready.defaultFilteringMode, 2);
   assert.equal(ready.level, 0);
   assert.equal(ready.entitlementStatus.status, 'trial');
+  assert.equal(ready.registrationReady, true);
+  for (const [result, pending] of [[{ok:false}], [null], [{ok:true}, {phase:'register'}]]) {
+    harness.registration(result, pending);
+    assert.equal((await harness.read()).registrationReady, false);
+  }
+  harness.registration({ok:true});
+  assert.equal((await harness.read()).registrationReady, true);
   stored = { trialStartMs: Date.now() - 8 * 86400000 };
   assert.equal((await harness.read()).entitlementStatus.status, 'expired');
 });
@@ -2205,46 +2218,54 @@ test('early welcome and compact popup requests remain restricted to trusted exte
   assert.equal(accepts({ what: 'setFilteringMode' }, trusted), false, 'fast reads must not enable early mutations');
 });
 
-test('popup rating stays available for deliberate feedback and routes only scores 4–5', async () => {
+test('popup ratings use one worker claim, send no score and retain keyboard feedback', async () => {
   const source = await readSource('popup/popup.js');
   const reviewSource = sourceBetween(source, 'function wirePopupReview()', 'function wireEvents()');
-  for (const edge of [false, true]) {
-    for (let score = 1; score <= 5; score++) {
-      const opened = [];
-      const writes = [];
-      const element = () => ({
-        hidden: false, handlers: {}, attributes: {}, textContent: '☆',
-        addEventListener(name, fn) { this.handlers[name] = fn; },
-        setAttribute(name, value) { this.attributes[name] = value; },
-      });
-      const buttons = Array.from({length:5}, (_, i) => ({...element(), dataset: {reviewRating:String(i+1)}}));
-      const stars = {...element(), querySelectorAll: () => buttons};
-      const thanks = {...element(), hidden:true};
-      const elements = {reviewPrompt:element(), reviewStars:stars, reviewThanks:thanks};
-      const build = new Function('document', 'navigator', 'openUrlInTab', 't', 'CHROME_REVIEW_URL', 'EDGE_REVIEW_URL', 'chrome', `
-        const POPUP_REVIEW_RESPONDED_STORAGE_KEY = 'popupReviewResponded';
-        ${reviewSource}; return wirePopupReview;
-      `);
-      const write = Promise.withResolvers();
-      build({getElementById:id=>elements[id]}, {userAgent:edge?'Edg/152.0.0.0':'Chrome/152.0.0.0'},
-        url=>opened.push(url), ()=>'Rate Talon Defender {rating} out of 5 stars', CHROME_REVIEW_URL, EDGE_REVIEW_URL,
-        {storage:{local:{set(value) { writes.push(value); return write.promise; }}}})();
-      assert.equal(stars.hidden, false);
-      assert.equal(thanks.hidden, true);
+  for (const score of [1,2,3,4,5,'close','later']) {
+    const messages = [];
+    const element = () => ({
+      hidden: false, handlers: {}, attributes: {}, textContent: '☆',
+      addEventListener(name, fn) { this.handlers[name] = fn; },
+      setAttribute(name, value) { this.attributes[name] = value; },
+    });
+    const buttons = Array.from({length:5}, (_, i) => ({...element(), dataset: {reviewRating:String(i+1)}}));
+    const stars = {...element(), querySelectorAll: () => buttons};
+    const thanks = {...element(), hidden:true};
+    const card = {...element(), hidden:true, getClientRects:()=>[{}], matches:()=>false};
+    const elements = {reviewCard:card, reviewPrompt:element(), reviewStars:stars, reviewThanks:thanks,
+      reviewLater:element(), reviewDismiss:element()};
+    const context = {
+      entitlementStatus:{status:'paid'}, popupRootEl:{hidden:false},
+      document:{...element(), getElementById:id=>elements[id]}, window:element(),
+      t:()=> 'Rate Talon Defender {rating} out of 5 stars',
+      performance, setTimeout:()=>1, clearTimeout:()=>{},
+      chrome:{runtime:{ async sendMessage(message) {
+        messages.push({...message});
+        if (message.action === 'open') return {token:'fixture',attempt:3};
+        return {shown:true};
+      }}},
+    };
+    vm.runInNewContext(reviewSource, context);
+    const show = context.wirePopupReview();
+    assert.equal(card.hidden, true);
+    await show();
+    assert.equal(card.hidden, false);
+    if (typeof score === 'number') {
       assert.match(buttons[score-1].attributes['aria-label'], new RegExp(`${score} out of 5`));
       buttons[score-1].handlers.focus();
       assert.equal(buttons.filter(b=>b.textContent==='★').length, score);
-      const response = buttons[score-1].handlers.click();
       buttons[score-1].handlers.click();
       assert.equal(stars.hidden, true);
       assert.equal(thanks.hidden, false);
-      assert.equal(elements.reviewPrompt.hidden, false, 'retain the named section heading');
-      assert.deepEqual(writes, [{popupReviewResponded:true}], 'save only one responded flag, without the score');
-      assert.deepEqual(opened, [], 'finish persistence before a store tab closes the popup');
-      write.resolve();
-      await response;
-      assert.deepEqual(opened, score>=4 ? [edge?EDGE_REVIEW_URL:CHROME_REVIEW_URL] : []);
+      assert.equal(elements.reviewPrompt.hidden, false);
+    } else {
+      (score === 'close' ? elements.reviewDismiss : elements.reviewLater).handlers.click();
+      assert.equal(card.hidden, true);
     }
+    buttons[4].handlers.click();
+    const action = typeof score === 'string' ? score : score >= 4 ? 'store' : 'rate';
+    assert.deepEqual(messages.map(m=>m.action), ['open','shown',action]);
+    assert.deepEqual(messages.at(-1), {what:'popupReview',action,token:'fixture'});
   }
   assert.equal(new URL(CHROME_REVIEW_URL).hostname, 'chromewebstore.google.com');
   assert.equal(new URL(EDGE_REVIEW_URL).hostname, 'microsoftedge.microsoft.com');
@@ -2314,7 +2335,6 @@ test('popup cache hydration cannot overwrite a newer filtering or entitlement up
     let entitlementStatus = { status: 'paid' };
     const ENTITLEMENT_LOCAL_STORAGE_KEY = 'talonEntitlement';
     const FILTERING_MODE_STORAGE_KEY = 'filteringModeDetails';
-    const POPUP_REVIEW_RESPONDED_STORAGE_KEY = 'popupReviewResponded';
     const POPUP_STORAGE_TIMEOUT_MS = 1000;
     const MODE_NONE = 0;
     const chrome = { storage: { local: { get: read } } };
@@ -2349,7 +2369,13 @@ test('popup cache hydration cannot overwrite a newer filtering or entitlement up
     assert.equal(card.hidden, true, 'do not flash stars while their saved state is loading');
     read.resolve({popupReviewResponded:responded});
     await hydration;
-    assert.equal(card.hidden, responded, 'a saved response must hide the card on each opening');
+    assert.equal(card.hidden, true, 'local hydration alone cannot authorize a review');
+  }
+  for (const record of [{ count: 2, firstDay: 0 }, { attempt: 1 },
+    { attempt: 1, after: Date.now() + 100, count: 5 }, { attempt: 2 }]) {
+    const card = { hidden: true };
+    await build(async () => ({ youtubeReviewV1: record }), card).hydrate();
+    assert.equal(card.hidden, true, 'wait for a worker claim even with an old review record');
   }
 });
 
@@ -2437,6 +2463,7 @@ test('popup transient entitlement snapshots do not replace a known paid, trial, 
     let entitlementStatus = initialStatus;
     let entitlementStatusRevision = 0;
     let paywalled = initialStatus?.status === 'expired';
+    const refreshPopupReview = () => {};
     let licenseEntryVisible = false;
     let currentEnabledState = true;
     const renderEntitlementStatus = () => {};
@@ -2465,14 +2492,317 @@ test('popup transient entitlement snapshots do not replace a known paid, trial, 
   }
 });
 
+test('turning protection on under a parent exclusion requires approval of the widest affected domain', async () => {
+  const source = await readSource('popup/popup.js');
+  const body = sourceBetween(source, 'async function setSiteMode(level)', 'async function refreshFilterCatalog(');
+  const prompts = [], updates = [];
+  let saved;
+  const create = new Function('currentHost', 'confirmParentProtection', 'sendMessage', 'readGlobalPauseSnapshot', 'paused', `
+    const isInternalUnfilteredHostname = () => false;
+    const isListedPublicSuffix = () => false;
+    const MODE_NONE = 0, paywalled = false;
+    let currentSiteLevel = MODE_NONE;
+    const chrome = {runtime:{sendMessage}};
+    const getFilteringModeState = async () => ({
+      modes: {none:paused ? ['all-urls'] : ['example.net','shop.example.org','example.org'],
+        basic:[], optimal:['example.org'], complete:[]}, configRevision:42,
+    });
+    const runFilteringMutation = fn => fn();
+    const refreshFilteringState = async () => {};
+    const refreshPopupPanelData = async () => {};
+    const renderAllowedSitesControls = () => {};
+    const reloadCurrentTab = async () => {};
+    ${body}
+    return setSiteMode;
+  `);
+  const change = (host, accept, stale = false) => create(host, async parent => {
+    prompts.push(parent);
+    if (stale) saved = {...saved, revision:'new'};
+    return accept;
+  }, async request => { updates.push(request); return request.level; }, async () => saved, !!saved)(2);
+  await change('www.shop.example.org', false);
+  assert.equal(updates.length, 0);
+  await change('www.shop.example.org', true);
+  assert.equal(updates[0].expectedRevision, 42);
+  await change('example.net', true);
+  await change('anotherexample.org', true);
+  assert.deepEqual(prompts, ['example.org', 'example.org']);
+  saved = {revision:'old', modes:{none:['example.org']}};
+  await change('shop.example.org', false);
+  await change('shop.example.org', true, true);
+  assert.equal(updates.length, 3);
+  await change('shop.example.org', true);
+  assert.equal(prompts.length, 5);
+  assert.equal(updates[3].hostname, 'example.org');
+  assert.equal(updates[3].expectedRevision, 42);
+  for (const accept of [false, true]) {
+    const allow = create('shop.example.org', async (parent, enable) => {
+      assert.equal(parent, 'example.org');
+      assert.equal(enable, false);
+      return accept;
+    }, async request => { updates.push(request); return request.level; }, async () => saved, true);
+    await allow(0);
+    assert.equal(updates.length, accept ? 5 : 4);
+  }
+  assert.deepEqual(updates[4], {what:'setFilteringMode', hostname:'example.org', level:0, expectedRevision:42});
+});
+
+test('all packaged languages provide matching trial units, final minute and domain confirmation text', async () => {
+  const languages = await fs.readdir(new URL('../_locales/', import.meta.url));
+  for (const language of languages) {
+    const messages = JSON.parse(await readSource('_locales/' + language + '/messages.json'));
+    assert.equal(messages.trialUnitLocale.message, language);
+    assert.ok(messages.subscriptionTrialLastMinute.message.trim());
+    assert.ok(messages.popupScopeCancel.message.trim());
+    assert.ok(messages.popupSiteExcluded.message.trim());
+    assert.ok(messages.optionsSiteRequired.message.includes('example.com'));
+    assert.match(messages.popupScopeQuestion.message, /\$DOMAIN\$/);
+    assert.equal(messages.popupScopeQuestion.placeholders.domain.content, '$1');
+    assert.match(messages.popupScopeAllowQuestion.message, /\$DOMAIN\$/);
+    assert.equal(messages.popupScopeAllowQuestion.placeholders.domain.content, '$1');
+  }
+});
+
+test('trial countdown uses the message language and preserves the full initial week', async () => {
+  const { formatTrialRemaining } = await import('../shared/i18n.js');
+  const day = 86400000;
+  assert.equal(formatTrialRemaining(7 * day - 5000, 'en'), '7 days');
+  assert.equal(formatTrialRemaining(2 * day + 3 * 3600000, 'en'), '2 days 3 hr');
+  assert.equal(formatTrialRemaining(3600000 + 120000, 'en'), '1 hr 2 min');
+  assert.equal(formatTrialRemaining(60000, 'en'), '1 min');
+  assert.equal(formatTrialRemaining(day, 'de'), '1 Tag');
+  assert.match(formatTrialRemaining(7 * day, 'fr'), /^7\sjours$/);
+});
+
+test('paid views clear a past date during grace, follow renewal and recheck the final deadline once', async () => {
+  const { createTrialCountdown } = await import('../shared/i18n.js');
+  let now = 100000, timer, reads = 0;
+  const element = {}, events = {};
+  const listen = (name, fn) => { events[name] = fn; };
+  const win = {
+    Date:{now:() => now}, addEventListener:listen, document:{addEventListener:listen},
+    clearTimeout() { timer = undefined; },
+    setTimeout(fn, delay) { timer = {fn, delay}; return 1; },
+  };
+  const update = createTrialCountdown(element, win, () => { reads++; });
+  update({status:'paid', entitledUntilMs:now + 3000, graceUntilMs:now + 10000});
+  assert.match(element.textContent, /^subscriptionPaidUntil /);
+  assert.equal(timer.delay, 3000);
+  now += 3000;
+  timer.fn();
+  assert.equal(element.textContent, 'subscriptionPaid');
+  assert.equal(reads, 0);
+  assert.equal(timer.delay, 7000);
+  update({status:'paid', entitledUntilMs:now + 40 * 86400000});
+  assert.ok(timer.delay > 7000 && timer.delay <= 2147483647);
+  now += 8000;
+  events.focus();
+  assert.equal(reads, 0);
+  events.pagehide();
+  now += 40 * 86400000;
+  events.pageshow();
+  events.visibilitychange();
+  assert.equal(reads, 1);
+  assert.equal(timer, undefined);
+  update({status:'paid', entitledUntilMs:now - 1000, graceUntilMs:now + 12000});
+  assert.equal(element.textContent, 'subscriptionPaid');
+  assert.equal(timer.delay, 12000);
+  now += 12000;
+  timer.fn();
+  assert.equal(reads, 2);
+  assert.equal(timer, undefined);
+});
+
+test('Settings refreshes a paid renewal or grace change even when the status name stays paid', async () => {
+  const source = await readSource('options/options.js');
+  const listener = sourceBetween(source, 'function wireRuntimeStateUpdates()', 'function updateAllowlistPreview()');
+  const refreshes = [];
+  let storage, channel;
+  const now = Date.now();
+  const first = {status:'paid', entitledUntilMs:now + 20000, graceUntilMs:now + 20000};
+  const context = {
+    chrome:{storage:{onChanged:{addListener(fn) { storage = fn; }}}},
+    ENTITLEMENT_STORAGE_KEY:'record', GLOBAL_PAUSE_SNAPSHOT_KEY:'pause',
+    OPTIONS_BROADCAST_CHANNEL:'test', runtimeStateChannel:null, entitlementStatus:first,
+    BroadcastChannel:class { constructor() { channel = this; } },
+    computeEntitlementState, Object,
+    refreshProtection(status) { refreshes.push(status); context.entitlementStatus = status; },
+  };
+  vm.runInNewContext(listener + '\nwireRuntimeStateUpdates()', context);
+  const next = {...first, entitledUntilMs:now + 50000};
+  storage({record:{oldValue:first, newValue:next}}, 'local');
+  assert.equal(refreshes.length, 1);
+  assert.equal(refreshes[0].entitledUntilMs, next.entitledUntilMs);
+  storage({record:{oldValue:next, newValue:{...next, lastVerifiedMs:now}}}, 'local');
+  assert.equal(refreshes.length, 1);
+  channel.onmessage({data:{entitlement:{...next, graceUntilMs:now + 80000}}});
+  assert.equal(refreshes.length, 2);
+  assert.equal(refreshes[1].graceUntilMs, now + 80000);
+});
+
+test('the trial deadline refreshes access once, including after suspension, and cancels on activation', async () => {
+  const { createTrialCountdown } = await import('../shared/i18n.js');
+  let now = 10000, timer, reads = 0;
+  const events = {};
+  const listen = (key, fn) => { events[key] = fn; };
+  const win = {
+    Date:{now:() => now}, addEventListener:listen, document:{addEventListener:listen},
+    clearTimeout() { timer = undefined; },
+    setTimeout(fn, delay) { timer = {fn, delay}; return 1; },
+  };
+  const update = createTrialCountdown({}, win, () => { reads++; });
+  update({status:'trial', trialEndMs:now + 30000});
+  assert.equal(timer?.delay, 30000);
+  now += 30000;
+  timer.fn();
+  events.focus();
+  events.visibilitychange();
+  assert.equal(reads, 1);
+  assert.equal(timer, undefined);
+  update({status:'trial', trialEndMs:now + 12000});
+  events.pagehide();
+  now += 20000;
+  events.pageshow();
+  assert.equal(reads, 2);
+  update({status:'trial', trialEndMs:now + 12000});
+  update({status:'paid'});
+  now += 20000;
+  events.focus();
+  assert.equal(reads, 2);
+  assert.equal(timer, undefined);
+});
+
+test('the open popup rechecks trial expiry without a broadcast and stops on activation', async () => {
+  const { createTrialCountdown } = await import('../shared/i18n.js');
+  const source = await readSource('popup/popup.js');
+  const countdown = sourceBetween(source, 'const updateTrialCountdown =', 'const subscriptionSubstatusEl =');
+  for (const mode of ['timer', 'resume', 'paid']) {
+    let now = 10000, timer;
+    const events = {}, refreshes = [];
+    const listen = (name, fn) => { events[name] = fn; };
+    const win = {
+      Date:{now:() => now}, addEventListener:listen, document:{addEventListener:listen},
+      clearTimeout() { timer = undefined; },
+      setTimeout(fn, delay) { timer = {fn, delay}; return 1; },
+    };
+    const context = {
+      window:win, subscriptionStatusEl:{}, protectionVerified:true, currentEnabledState:true,
+      createTrialCountdown:(el, view = win, callback) => createTrialCountdown(el, view, callback),
+      t:key => key, renderToggle() {}, renderAllowedSitesControls() {},
+      schedulePopupPanelRefresh:options => refreshes.push(options.restart),
+    };
+    const update = vm.runInNewContext(countdown + '\nupdateTrialCountdown', context);
+    update({status:'trial', trialEndMs:now + 30000});
+    assert.equal(timer?.delay, 30000);
+    if (mode === 'resume') events.pagehide();
+    if (mode === 'paid') update({status:'paid'});
+    now += 30001;
+    if (mode === 'timer') timer.fn();
+    events.pageshow();
+    events.focus();
+    events.visibilitychange();
+    assert.deepEqual(refreshes, mode === 'paid' ? [] : [true]);
+    assert.equal(context.protectionVerified, mode === 'paid');
+    if (mode !== 'paid') assert.equal(context.subscriptionStatusEl.textContent, 'uiStatusUnavailable');
+    assert.equal(timer, undefined);
+  }
+});
+
+test('open trial labels follow rounding boundaries, resume after suspension and stop for paid access', async () => {
+  const { createTrialCountdown } = await import('../shared/i18n.js');
+  let now = 1000, timer;
+  const events = {};
+  const listen = (name, fn) => { events[name] = fn; };
+  const win = {
+    Date:{now:() => now}, addEventListener:listen, document:{addEventListener:listen},
+    clearTimeout() { timer = undefined; },
+    setTimeout(fn, delay) { timer = {fn, delay}; return 1; },
+  };
+  const element = {};
+  const update = createTrialCountdown(element, win);
+  const original = globalThis.chrome;
+  globalThis.chrome = {i18n:{getMessage:(key, args) =>
+    key === 'trialUnitLocale' ? 'en' : args[0] || key}};
+  try {
+    const hour = 3600000;
+    update({status:'trial', trialEndMs:now + 50 * hour});
+    assert.equal(element.textContent, '2 days 2 hr');
+    assert.equal(timer.delay, hour / 2 + 1);
+    now += timer.delay;
+    timer.fn();
+    assert.equal(element.textContent, '2 days 1 hr');
+    update({status:'trial', trialEndMs:now + 72000});
+    assert.equal(element.textContent, '2 min');
+    assert.equal(timer.delay, 12001);
+    now += timer.delay;
+    timer.fn();
+    assert.equal(element.textContent, 'subscriptionTrialLastMinute');
+    assert.equal(timer, undefined);
+    update({status:'trial', trialEndMs:now + 125000});
+    events.pagehide();
+    assert.equal(timer, undefined);
+    now += 70000;
+    events.pageshow();
+    assert.equal(element.textContent, 'subscriptionTrialLastMinute');
+    update({status:'trial', trialEndMs:now + 125000});
+    update({status:'paid'});
+    element.textContent = 'Paid';
+    events.visibilitychange();
+    events.focus();
+    assert.equal(timer, undefined);
+    assert.equal(element.textContent, 'Paid');
+  } finally {
+    if (original === undefined) delete globalThis.chrome;
+    else globalThis.chrome = original;
+  }
+});
+
+test('popup distinguishes a pending check from a failed or verified one', async () => {
+  const source = await readSource('popup/popup.js');
+  const context = {
+    popupRootEl: { classList: { toggle(key, value) { this[key] = value; } } },
+    t: key => key, currentEnabledState: true, paywalled: false,
+    statusLabel: { style: {} }, dynamicStatusEl: {}, safetyStatusEl: {},
+    headerEl: null, metricLabelEls: [], statsCardEl: null,
+    currentHost: 'example.com', currentSiteLevel: 2, MODE_NONE: 0, MODE_COMPLETE: 3,
+    isInternalUnfilteredHostname: () => false, ensureToggleMarkup() {},
+    dynamicHostLabelEl: null, allowedSitesCardEl: null, allowDomainButton: null, blockDomainButton: null,
+  };
+  vm.runInNewContext([
+    sourceBetween(source, 'let protectionVerified =', 'let entitlementStatus ='),
+    sourceBetween(source, 'function updateStatusSummary()', 'function appendEmptyFilterItem('),
+    sourceBetween(source, 'function renderAllowedSitesControls()', 'function ensureToggleMarkup('),
+    'this.render = value => { if (value !== undefined) protectionVerified = value; updateStatusSummary(); renderAllowedSitesControls(); };',
+  ].join('\n'), context);
+  context.render();
+  assert.equal(context.popupRootEl.classList['checking-protection'], true);
+  assert.equal(context.statusLabel.textContent, 'popupStatusCheckingProtection');
+  assert.equal(context.dynamicStatusEl.textContent, 'popupStatusCheckingProtection');
+  context.render(false);
+  assert.equal(context.popupRootEl.classList['checking-protection'], false);
+  for (const label of [context.statusLabel, context.dynamicStatusEl, context.safetyStatusEl]) {
+    assert.equal(label.textContent, 'uiStatusUnavailable');
+  }
+  context.render(true);
+  assert.equal(context.statusLabel.textContent, 'popupStatusProtectionActive');
+  context.currentEnabledState = false;
+  context.render(true);
+  assert.equal(context.statusLabel.textContent, 'popupStatusProtectionPaused');
+  context.paywalled = true;
+  context.render(null);
+  assert.equal(context.statusLabel.textContent, 'popupStatusTrialEndedActivate');
+});
+
 test('popup compact reads preserve missing fields and do not overwrite newer user or entitlement state', async () => {
   const source = await readSource('popup/popup.js');
-  const panelSource = sourceBetween(source, 'async function refreshPopupPanelData()', 'function formatRemaining(');
-  const build = new Function('sendRuntimeMessageWithTimeout', `
+  const panelSource = sourceBetween(source, 'async function refreshPopupPanelData()', 'function canonicalizeLicenseKeyInput(');
+  const { accessEndMs } = await import('../js/entitlement-logic.js');
+  const build = new Function('sendRuntimeMessageWithTimeout', 'accessEndMs', `
     const MODE_NONE = 0;
     let currentHost = 'example.com';
     let currentTabId = 19;
     let currentSiteLevel = 3;
+    let protectionVerified = null;
     let defaultFilteringMode = 2;
     let currentEnabledState = true;
     let filteringStateRevision = 0;
@@ -2484,6 +2814,7 @@ test('popup compact reads preserve missing fields and do not overwrite newer use
     ${panelSource}
     return {
       read: refreshPopupPanelData,
+      verified: () => protectionVerified,
       mutate() {
         filteringStateRevision += 1;
         entitlementStatusRevision += 1;
@@ -2498,9 +2829,30 @@ test('popup compact reads preserve missing fields and do not overwrite newer use
   const pending = Promise.withResolvers();
   const requests = [];
   let response = Promise.resolve({ startupReady: false, entitlementStatus: { status: 'loading' } });
-  const harness = build(message => { requests.push(message); return response; });
+  const harness = build(message => { requests.push(message); return response; }, accessEndMs);
   assert.equal(await harness.read(), false);
   assert.equal(harness.state().currentSiteLevel, 3);
+  assert.equal(harness.verified(), null);
+  for (const registrationReady of [true, false, true]) {
+    response = Promise.resolve({startupReady:true, registrationReady, entitlementStatus:{status:'trial'}});
+    assert.equal(await harness.read(), registrationReady);
+    assert.equal(harness.verified(), registrationReady);
+  }
+  response = Promise.resolve({ startupReady: false });
+  assert.equal(await harness.read(), false);
+  assert.equal(harness.verified(), false, 'an interrupted worker must revoke previously verified status');
+  // A panel read can start before the deadline and finish after it.
+  response = Promise.resolve({startupReady:true, registrationReady:true,
+    entitlementStatus:{status:'trial', trialEndMs:Date.now() - 1000}});
+  assert.equal(await harness.read(), false);
+  assert.equal(harness.state().entitlementStatus.trialEndMs, undefined);
+  response = Promise.resolve({startupReady:true, registrationReady:true,
+    entitlementStatus:{status:'paid', entitledUntilMs:Date.now() - 1000}});
+  assert.equal(await harness.read(), false);
+  assert.equal(harness.state().entitlementStatus.status, 'trial');
+  response = Promise.resolve({error:'startup_failed'});
+  assert.equal(await harness.read(), false);
+  assert.equal(harness.verified(), false);
   assert.equal(harness.state().defaultFilteringMode, 2);
   assert.equal(requests[0].what, 'popupPanelData');
   assert.equal(requests[0].compact, true);
@@ -2558,6 +2910,8 @@ test('open popup refreshes verified runtime and local filtering changes without 
   storageListener({ filteringModeDetails: { newValue: {} } }, 'sync');
   storageListener({ unrelated: { newValue: true } }, 'local');
   assert.equal(refreshes.length, 5);
+  storageListener({ injectableSyncDiagnosticsV1: { newValue: {ok:false} } }, 'local');
+  assert.equal(refreshes.length, 6);
 });
 
 test('automation host-filters first and only loads ruleset state when a gate is present', async () => {
@@ -4818,10 +5172,13 @@ test('filtering mode messages do not report success before authoritative reconci
     /response && typeof response === "object" && response\.error[\s\S]*throw new Error/
   );
   assert.match(legacyPopupSource, /response instanceof Object && response\.error/);
-  assert.equal(
-    countMatches(optionsSource, /typeof result === "object" && result\.error/g),
-    2
-  );
+  for (const handler of [
+    sourceBetween(optionsSource, 'async function handleAllowlistSubmit(', 'async function handleAllowlistRemove('),
+    sourceBetween(optionsSource, 'async function handleAllowlistRemove(', 'function normalizeHostname('),
+  ]) {
+    assert.match(handler, /result\?\.error && result\.error !== "stale_filtering_mode_revision"\) \{\s*throw new Error/);
+    assert.match(handler, /finally \{\s*await refreshAllowlist\(\)/);
+  }
   assert.match(modeEditorSource, /if \( modesAfter\?\.error \)[\s\S]*throw new Error/);
   assert.match(backupRestoreSource, /rulesetResult\?\.error[\s\S]*filteringModeResult\?\.error/);
 });

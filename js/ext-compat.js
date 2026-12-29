@@ -176,7 +176,23 @@ export function normalizeDNRRules(rules, ruleIds) {
 
 /******************************************************************************/
 
-dnr.setAllowAllRules = async function(id, allowed, notAllowed, reverse, priority) {
+// Reserved within the trusted-rule range, separate from internal exceptions.
+// The site-mode caller supplies an array (also on resume, to clear old rules).
+const PAUSED_SITE_FIRST = 8100000;
+const PAUSED_SITE_LIMIT = 8200000;
+dnr.setAllowAllRules = async function(id, allowed, notAllowed, reverse, priority, pausedSites) {
+    const readDynamic = async () => {
+        if (pausedSites === undefined) return dnr.getDynamicRules({ ruleIds: [id] });
+        // Overlap rules are a contiguous set installed in a single update.
+        // The usual case needs just the main rule and the start of the set.
+        const head = await dnr.getDynamicRules({ ruleIds: [id, PAUSED_SITE_FIRST] });
+        if (!head.some(rule => rule.id === PAUSED_SITE_FIRST)) {
+            return head.filter(rule => rule.id === id);
+        }
+        const rules = await dnr.getDynamicRules();
+        return rules.filter(rule => rule.id === id ||
+            (rule.id >= PAUSED_SITE_FIRST && rule.id < PAUSED_SITE_LIMIT));
+    };
     let beforeDynamicRules;
     let beforeSessionRules;
     try {
@@ -184,7 +200,7 @@ dnr.setAllowAllRules = async function(id, allowed, notAllowed, reverse, priority
             beforeDynamicRules,
             beforeSessionRules,
         ] = await Promise.all([
-            dnr.getDynamicRules({ ruleIds: [ id+0 ] }),
+            readDynamic(),
             dnr.getSessionRules({ ruleIds: [ id+1 ] }),
         ]);
     } catch (reason) {
@@ -230,6 +246,27 @@ dnr.setAllowAllRules = async function(id, allowed, notAllowed, reverse, priority
         }
         addSessionRules.push(rule1);
     }
+    // A requestDomains condition by itself also allows every descendant.
+    // Anchor each exception to its exact authority, including optional ports.
+    // These main-frame rules and the paused parent rule change atomically.
+    let nextId = PAUSED_SITE_FIRST;
+    for (const host of pausedSites || []) {
+        for (const scheme of ['https', 'http']) {
+            for (const name of [host, host + '.']) {
+                if (nextId >= PAUSED_SITE_LIMIT) throw new Error('Paused site rule capacity exceeded');
+                addDynamicRules.push({
+                    id: nextId++,
+                    priority,
+                    action: {type:'allowAllRequests'},
+                    condition: {
+                        resourceTypes:['main_frame'],
+                        requestDomains:[host],
+                        urlFilter:'|' + scheme + '://' + name + '^',
+                    },
+                });
+            }
+        }
+    }
     const dynamicMatches = isSameRules(addDynamicRules, beforeDynamicRules);
     const sessionMatches = isSameRules(addSessionRules, beforeSessionRules);
     if ( dynamicMatches && sessionMatches ) { return false; }
@@ -248,7 +285,7 @@ dnr.setAllowAllRules = async function(id, allowed, notAllowed, reverse, priority
             actualDynamicRules,
             actualSessionRules,
         ] = await Promise.all([
-            dnr.getDynamicRules({ ruleIds: [ id+0 ] }),
+            readDynamic(),
             dnr.getSessionRules({ ruleIds: [ id+1 ] }),
         ]);
         return isSameRules(actualDynamicRules, expectedDynamicRules) &&
@@ -260,7 +297,7 @@ dnr.setAllowAllRules = async function(id, allowed, notAllowed, reverse, priority
         if ( mutated.dynamic ) {
             const dynamicDelta = {
                 addRules: cloneRules(beforeDynamicRules),
-                removeRuleIds: [ id+0 ],
+                removeRuleIds: addDynamicRules.map(rule => rule.id),
             };
             rollbackOperations.push({
                 lane: 'dynamic',

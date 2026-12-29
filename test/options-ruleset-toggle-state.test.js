@@ -14,6 +14,8 @@ import {
   mergeFilteringModeChanges,
   normalizeEnabledRulesets,
   normalizeFilteringModes,
+  parsePauseSnapshotRecord,
+  PAUSED_FILTERING_MODES,
 } from '../options/ruleset-toggle-state.js';
 import {
   planStaticRulesetQuotaChange,
@@ -232,6 +234,7 @@ test('customer locales stay valid and internal hotfix refresh state stays out of
       'utf8'
     );
     const messages = JSON.parse(raw);
+    assert.ok(messages.optionsAllowedSitesPaused.message.trim());
     assert.equal(messages.optionsFilterExtraProtectionLabel.message, label);
     assert.equal(messages.uiPartial.message, partial);
     assert.doesNotMatch(messages.optionsFilterExtraProtectionNote.message, /\?/);
@@ -246,6 +249,7 @@ test('customer locales stay valid and internal hotfix refresh state stays out of
       'utf8'
     );
     const messages = JSON.parse(raw);
+    assert.ok(messages.optionsAllowedSitesPaused.message.trim());
     assert.doesNotMatch(messages.optionsFilterExtraProtectionLabel.message, /\?/);
     assert.doesNotMatch(messages.optionsFilterExtraProtectionNote.message, /\?/);
     assert.equal(messages.popupRuntimeHotfixReloadNotice, undefined);
@@ -355,4 +359,140 @@ test('formatRulesetApplyError creates clear quota messages for the options UI', 
     }),
     'Chrome ruleset limit: 51/50'
   );
+});
+
+test('Settings shows the same paused exceptions the popup will restore', () => {
+  const modes = {none:['shop.example.org'], basic:[], optimal:['all-urls'], complete:[]};
+  const record = {schemaVersion:1, revision:'a', modes, pausedModes:PAUSED_FILTERING_MODES};
+  for (const value of [record, modes]) {
+    const parsed = parsePauseSnapshotRecord(value);
+    const current = {...PAUSED_FILTERING_MODES, none:['all-urls', 'news.example.org']};
+    const shown = mergeFilteringModeChanges(parsed.modes, parsed.pausedModes, current);
+    assert.deepEqual(shown.none, ['shop.example.org', 'news.example.org']);
+    assert.deepEqual(modes.none, ['shop.example.org']);
+  }
+  assert.equal(parsePauseSnapshotRecord({...record, revision:''}), null);
+});
+
+test('Allowed Sites rejects a malformed scheme before interpreting a host and port', async () => {
+  const source = await readFile(new URL('../options/options.js', import.meta.url), 'utf8');
+  const parse = new Function(source.slice(source.indexOf('function normalizeHostname(')) + '\nreturn normalizeHostname')();
+  for (const value of ['https:/example.org', 'http:/example.org', 'file:/path', 'ftp:/host',
+    'https:///example.org', 'https:\\example.org', 'http:/', 'https:example.org']) {
+    assert.equal(parse(value), null, value);
+  }
+  for (const [value, host] of [['printer:8001/status','printer'],['localhost:80','localhost'],
+    ['[::1]:3000','[::1]'],['HTTPS://example.org/path','example.org']]) {
+    assert.equal(parse(value), host, value);
+  }
+});
+
+test('Allowed Sites accepts one DNS root dot but rejects repeated terminal dots', async () => {
+  const source = await readFile(new URL('../options/options.js', import.meta.url), 'utf8');
+  const parse = new Function(source.slice(source.indexOf('function normalizeHostname(')) + '\nreturn normalizeHostname')();
+  for (const value of ['example.org..', 'news.example.org.../story', 'bücher.de。.', 'example.org.%2E']) {
+    assert.equal(parse(value), null, value);
+    assert.equal(parse(value, true), null, value);
+  }
+  assert.equal(parse('news.example.org.:8090/a..'), 'news.example.org');
+});
+
+test('Allowed Sites detects a bare second site without rejecting files or nested redirects', async () => {
+  const source = await readFile(new URL('../options/options.js', import.meta.url), 'utf8');
+  const {isListedPublicSuffix} = await import('../js/site-key.js');
+  const parse = new Function('isListedPublicSuffix',source.slice(source.indexOf('function normalizeHostname(')) +
+    '\nreturn normalizeHostname')(isListedPublicSuffix);
+  for (const tail of [' example.com', ',example.com', '; example.com:443/path',
+    ' bücher.de', ' 127.0.0.1:8080', ',[::1]']) {
+    assert.equal(parse('https://example.org/story'+tail),null,tail);
+  }
+  for (const path of ['item,backup.zip','item;movie.mov','view;item=summer.zip',
+    'story?source=today example.com','story#today example.com']) {
+    const value = 'https://example.org/' + path;
+    assert.equal(parse(value), null, path);
+    assert.equal(parse(value, true), 'example.org', path);
+  }
+  for (const bad of ['https://example.org/a https://example.com/', 'https://user@example.org/a,backup.zip',
+    'all-urls/a,backup.zip', 'example.org,example.com']) {
+    assert.equal(parse(bad, true), null, bad);
+  }
+  for (const path of ['story, summer.html','two words','path,chapter-2','story?redirect=https://example.com',
+    'story?values=one,example.com','article#see,more','album,01.jpg']) {
+    assert.equal(parse('https://example.org/'+path),'example.org',path);
+  }
+});
+
+test('Allowed Sites rejects pasted URL lists while preserving single URL parameters', async () => {
+  const source = await readFile(new URL('../options/options.js', import.meta.url), 'utf8');
+  const parse = new Function(source.slice(source.indexOf('function normalizeHostname(')) + '\nreturn normalizeHostname')();
+  for (const separator of [' ', ',', '; ', '\n', '\t', '']) {
+    const value = 'https://example.org/story/' + separator + 'https://example.com/';
+    assert.equal(parse(value), null, value);
+  }
+  for (const path of ['story,chapter-2', 'two words', 'story?next=https://example.com/a,b',
+    'story#https://example.com', 'story?a=1,2']) {
+    assert.equal(parse('https://example.org/' + path), 'example.org', path);
+  }
+});
+
+test('Settings guards edits with the displayed revision and removes only the selected entry', async () => {
+  const source = await readFile(new URL('../options/options.js', import.meta.url), 'utf8');
+  const actions = source.slice(source.indexOf('async function handleAllowlistSubmit('));
+  const modes = {none:['shop.example.org', 'example.org'], basic:[], optimal:['all-urls'], complete:[]};
+  const state = {modes, configRevision:9, entries:modes.none};
+  const { isListedPublicSuffix } = await import('../js/site-key.js');
+  const { isInternalUnfilteredHostname } = await import('../js/breakage-policy.js');
+  const input = {value:'https://www.example.com/watch?x=1',
+    setCustomValidity(value) { this.message = value; }, reportValidity() {}};
+  const sent = [];
+  let reads = 0;
+  const setup = new Function('allowlistState','allowlistInput','chrome','refreshAllowlist',
+    'isListedPublicSuffix', 'isInternalUnfilteredHostname', `
+    const MODE_NONE = 0;
+    const runAllowlistMutation = fn => fn();
+    const t = key => key;
+    ${actions}
+    return {handleAllowlistRemove, handleAllowlistSubmit, normalizeHostname};
+  `);
+  const view = setup(state, input, {runtime:{async sendMessage(data) {
+    sent.push(data);
+    return {error:'stale_filtering_mode_revision'};
+  }}}, () => { reads++; }, isListedPublicSuffix, isInternalUnfilteredHostname);
+  const submit = () => view.handleAllowlistSubmit({preventDefault() {}});
+  await submit();
+  assert.equal(sent[0].hostname, 'www.example.com');
+  assert.equal(sent[0].expectedRevision, 9);
+  assert.equal(input.value, 'https://www.example.com/watch?x=1');
+  for (const site of ['com', 'co.uk.', 'org', 'help.talondefender.com', 'example..com']) {
+    input.value = site;
+    await submit();
+    assert.equal(input.message, site.includes('talondefender') ? 'popupSiteExcluded' : 'optionsSiteRequired');
+    assert.equal(sent.length, 1);
+  }
+  for (const local of ['printer', 'localhost', '127.0.0.1', '[::1]']) {
+    assert.equal(isListedPublicSuffix(view.normalizeHostname(local)), false);
+  }
+  assert.equal(view.normalizeHostname('Example.ORG.'), 'example.org');
+  assert.equal(view.normalizeHostname('printer:8001/status'), 'printer');
+  assert.equal(view.normalizeHostname('http://example.org/status'), 'example.org');
+  assert.equal(view.normalizeHostname('[::1]:7000'), '[::1]');
+  assert.equal(view.normalizeHostname('https://example.org/page?a=1,2'), 'example.org');
+  assert.equal(view.normalizeHostname('bücher.example'), 'xn--bcher-kva.example');
+  assert.deepEqual(normalizeFilteringModes({...modes, none:['example.org.', 'example.org']}).none,
+    ['example.org']);
+  const button = {dataset:{revision:'9'}};
+  await view.handleAllowlistRemove('shop.example.org', button);
+  assert.deepEqual(sent[1], {what:'setFilteringModeDetails', expectedRevision:9,
+    modes:{...modes, none:['example.org']}});
+  assert.equal(reads, 2);
+  await view.handleAllowlistRemove('shop.example.org', {dataset:{revision:'8'}});
+  state.paused = true;
+  await submit();
+  await view.handleAllowlistRemove('shop.example.org', button);
+  assert.equal(sent.length, 2);
+  for (const value of ['*', 'all-urls', '*.example.org', '%2a', 'chrome://settings/privacy',
+    'chrome-extension://sample/options/options.html', 'ftp://example.org/files',
+    'a.example.org,b.example.org', 'a.example.org;b.example.org', 'user@example.org']) {
+    assert.equal(view.normalizeHostname(value), null);
+  }
 });

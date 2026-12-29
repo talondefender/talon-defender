@@ -143,6 +143,8 @@
         <button type="button" class="review-star" data-review-rating="4">☆</button>
         <button type="button" class="review-star" data-review-rating="5">☆</button>
       </div>
+      <button id="reviewLater" class="review-later" type="button" data-i18n="youtubeReviewLater">_</button>
+      <button id="reviewDismiss" class="review-dismiss" type="button" data-i18n-aria-label="youtubeReviewDismiss">×</button>
       <div id="reviewThanks" class="review-thanks" role="status" data-i18n="popupReviewThanks" hidden>_</div>
     </section>
 
@@ -230,6 +232,17 @@
       </div>
     </div>
   </div>
+  <dialog id="siteScopeDialog" aria-labelledby="siteScopeQuestion">
+    <form method="dialog">
+      <p id="siteScopeQuestion"></p>
+      <div class="allowed-sites-actions">
+        <button type="submit" value="cancel" autofocus class="pill-button outline site-action"
+          data-i18n="popupScopeCancel">_</button>
+        <button type="submit" value="enable" class="pill-button outline site-action"
+          data-i18n="popupToggleEnableProtection">_</button>
+      </div>
+    </form>
+  </dialog>
   <script type="module" src="popup.js"></script>
 </body>
 

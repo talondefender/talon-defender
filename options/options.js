@@ -1,4 +1,6 @@
-import { t } from "../shared/i18n.js";
+import { createTrialCountdown, t } from "../shared/i18n.js";
+import { isListedPublicSuffix } from "../js/site-key.js";
+import { isInternalUnfilteredHostname } from "../js/breakage-policy.js";
 import { ENTITLEMENT_STORAGE_KEY, readEntitlement } from "../js/entitlement.js";
 import { computeEntitlementState } from "../js/entitlement-logic.js";
 import {
@@ -12,6 +14,10 @@ import {
 } from "../shared/links.js";
 import { readSourceCodeInfo } from "../shared/source-code.js";
 import {
+  GLOBAL_PAUSE_SNAPSHOT_KEY,
+  parsePauseSnapshotRecord,
+  mergeFilteringModeChanges,
+  normalizeFilteringModeState,
   createRulesetToggleDelta,
   createSerializedActionQueue,
   formatRulesetApplyError,
@@ -25,10 +31,13 @@ const OPTIONS_BROADCAST_CHANNEL = "uBOL";
 const allowlistForm = document.getElementById("allowlistForm");
 const allowlistInput = document.getElementById("allowlistInput");
 const allowlistAddButton = document.getElementById("allowlistAdd");
+const allowlistConfirm = document.getElementById("allowlistConfirm");
 const allowlistListEl = document.getElementById("allowlistList");
 const allowlistEmptyEl = document.getElementById("allowlistEmpty");
+const allowlistPausedEl = document.getElementById("allowlistPaused");
 
 const subscriptionStatusEl = document.getElementById("subscriptionStatus");
+const updateTrialCountdown = createTrialCountdown(subscriptionStatusEl, window, refreshProtection);
 const subscriptionSubstatusEl = document.getElementById("subscriptionSubstatus");
 const licenseLockedEl = document.getElementById("licenseLocked");
 const licenseKeyLockedEl = document.getElementById("licenseKeyLocked");
@@ -114,6 +123,8 @@ let entitlementRead = 0;
 let rulesetRead = 0;
 let pendingRulesetMutations = 0;
 let pendingAllowlistMutations = 0;
+let allowlistRead = 0;
+let allowlistState = null;
 let rulesetConfigRevision = null;
 const rulesetMutationQueue = createSerializedActionQueue();
 const allowlistMutationQueue = createSerializedActionQueue();
@@ -196,46 +207,6 @@ function setDocumentLanguage() {
   }
 }
 
-function formatRemaining(ms) {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  const days = Math.floor(seconds / 86400);
-  const formatUnit = (value, unit, unitDisplay = "long") => {
-    try {
-      return new Intl.NumberFormat(undefined, {
-        style: "unit",
-        unit,
-        unitDisplay,
-        maximumFractionDigits: 0
-      }).format(value);
-    } catch {
-      if (unit === "day") {
-        return `${value} day${value === 1 ? "" : "s"}`;
-      }
-      if (unit === "hour") {
-        return unitDisplay === "short" ? `${value}h` : `${value} hour${value === 1 ? "" : "s"}`;
-      }
-      if (unit === "minute") {
-        return unitDisplay === "short" ? `${value}m` : `${value} minute${value === 1 ? "" : "s"}`;
-      }
-      return String(value);
-    }
-  };
-  if (days >= 2) {
-    return formatUnit(days, "day", "long");
-  }
-  const hours = Math.floor((seconds % 86400) / 3600);
-  if (days === 1) {
-    const oneDay = formatUnit(1, "day", "long");
-    return hours ? `${oneDay} ${formatUnit(hours, "hour", "short")}` : oneDay;
-  }
-  const minutes = Math.floor((seconds % 3600) / 60);
-  if (hours >= 1) {
-    const hoursPart = formatUnit(hours, "hour", "short");
-    return minutes ? `${hoursPart} ${formatUnit(minutes, "minute", "short")}` : hoursPart;
-  }
-  return formatUnit(minutes, "minute", "short");
-}
-
 function canonicalizeLicenseKeyInput(value) {
   const raw = String(value || "").trim();
   if (!raw) {
@@ -293,13 +264,9 @@ function renderEntitlementStatus(status) {
   if (subscriptionSubstatusEl) {
     subscriptionSubstatusEl.hidden = true;
   }
-  const now = Date.now();
+  updateTrialCountdown(status);
   const state = status?.status;
   if (state === "paid") {
-    const until = Number(status?.entitledUntilMs) || 0;
-    subscriptionStatusEl.textContent = until
-      ? t("subscriptionPaidUntil", [new Date(until).toLocaleDateString()])
-      : t("subscriptionPaid");
     if (subscriptionSubstatusEl) {
       subscriptionSubstatusEl.textContent = t("subscriptionPaidManageNote");
       subscriptionSubstatusEl.hidden = false;
@@ -307,9 +274,6 @@ function renderEntitlementStatus(status) {
     return;
   }
   if (state === "trial") {
-    const trialEnd = Number(status?.trialEndMs) || 0;
-    const remaining = trialEnd ? formatRemaining(trialEnd - now) : t("uiSoon");
-    subscriptionStatusEl.textContent = t("subscriptionTrial", [remaining]);
     if (subscriptionSubstatusEl) {
       subscriptionSubstatusEl.textContent = t("subscriptionTrialAfterNote");
       subscriptionSubstatusEl.hidden = false;
@@ -632,19 +596,31 @@ function wireCoreFilters() {
   });
 }
 
+// Keep deadline checks and worker events on the same revision-guarded read.
+function refreshProtection(status) {
+  refreshEntitlement(status).then(refreshRulesets).catch(error => console.error("Failed to refresh protection status", error));
+}
+
 function wireRuntimeStateUpdates() {
   if (runtimeStateChannel !== null) {
     return;
   }
-  const refreshProtection = status => {
-    refreshEntitlement(status).then(refreshRulesets).catch(error => console.error("Failed to refresh protection status", error));
-  };
+  const accessChanged = (previous, next) =>
+    previous?.status !== next.status ||
+    (next.status === "trial" && previous.trialEndMs !== next.trialEndMs) ||
+    (next.status === "paid" && (previous.entitledUntilMs !== next.entitledUntilMs ||
+      previous.graceUntilMs !== next.graceUntilMs));
   // Reading the entitlement in another tab can reconcile expiry without a broadcast.
   chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "managed" || (area === "local" &&
+        (changes.filteringModeDetails || changes[GLOBAL_PAUSE_SNAPSHOT_KEY]))) {
+      void refreshAllowlist();
+    }
     const change = changes[ENTITLEMENT_STORAGE_KEY];
     if (area !== "local" || !change) return;
     const next = computeEntitlementState(change.newValue || {});
-    if (computeEntitlementState(change.oldValue || {}).status !== next.status) refreshProtection(next);
+    const previous = computeEntitlementState(change.oldValue || {});
+    if (accessChanged(previous, next)) refreshProtection(next);
   });
   try {
     runtimeStateChannel = new BroadcastChannel(OPTIONS_BROADCAST_CHANNEL);
@@ -653,7 +629,8 @@ function wireRuntimeStateUpdates() {
       if (!(message instanceof Object)) {
         return;
       }
-      if (message.entitlement?.status && message.entitlement.status !== entitlementStatus?.status) {
+      if (message.filteringModeDetails) void refreshAllowlist();
+      if (message.entitlement?.status && accessChanged(entitlementStatus, message.entitlement)) {
         refreshProtection(message.entitlement);
       }
       const hasLists = Array.isArray(message.enabledRulesets);
@@ -689,14 +666,37 @@ function wireRuntimeStateUpdates() {
   }
 }
 
+function updateAllowlistPreview() {
+  allowlistConfirm.hidden = true;
+  allowlistConfirm.value = "";
+  allowlistInput.setCustomValidity("");
+  const preview = document.getElementById("allowlistPreview");
+  if (!preview) return;
+  const value = allowlistInput.value.trim();
+  const host = normalizeHostname(value);
+  const show = host && host !== value && !isListedPublicSuffix(host) && !isInternalUnfilteredHostname(host);
+  preview.textContent = show ? host : "";
+  preview.hidden = !show;
+}
+
 function wireAllowlist() {
+  allowlistInput?.addEventListener("input", updateAllowlistPreview);
+  allowlistConfirm.addEventListener("click", event => {
+    if (!allowlistConfirm.hidden && allowlistConfirm.value) {
+      void handleAllowlistSubmit(event, allowlistConfirm.value);
+    }
+  });
+  window.addEventListener("focus", refreshAllowlist);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) void refreshAllowlist();
+  });
   if (allowlistForm) {
     allowlistForm.addEventListener("submit", handleAllowlistSubmit);
   }
   if (allowlistListEl) {
     allowlistListEl.addEventListener("click", async (event) => {
       const button = event.target.closest(".allowlist-remove");
-      if (!button) return;
+      if (!button || button.disabled) return;
       const hostname = button.getAttribute("data-hostname");
       if (!hostname) return;
       await handleAllowlistRemove(hostname, button);
@@ -840,14 +840,37 @@ async function refreshAllowlist() {
     return;
   }
 
+  const read = ++allowlistRead;
   try {
-    const details = await chrome.runtime.sendMessage({ what: "getFilteringModeDetails" });
-    const noneHosts = Array.isArray(details?.none) ? details.none : [];
-    const entries = noneHosts.filter((hn) => hn && hn !== "all-urls").sort();
+    const state = normalizeFilteringModeState(
+      await chrome.runtime.sendMessage({ what: "getFilteringModeDetails" })
+    );
+    if (!state) throw new Error("Invalid filtering mode state");
+    const paused = state.modes.none.includes("all-urls");
+    let shown = state.modes;
+    if (paused) {
+      const stored = await chrome.storage.local.get(GLOBAL_PAUSE_SNAPSHOT_KEY);
+      const record = parsePauseSnapshotRecord(stored[GLOBAL_PAUSE_SNAPSHOT_KEY]);
+      if (record) shown = mergeFilteringModeChanges(record.modes, record.pausedModes, state.modes);
+    }
+    if (read !== allowlistRead) return;
+    const entries = shown.none.filter(hn => hn !== "all-urls").sort();
+    const previous = allowlistState;
+    allowlistState = { ...state, entries, paused };
+    allowlistPausedEl.hidden = !paused;
+    // Keep focus on a button if a background refresh did not change its list.
+    if (previous?.configRevision === state.configRevision &&
+        previous.entries.length === entries.length &&
+        entries.every((entry, i) => entry === previous.entries[i])) {
+      renderAllowlistMutationState();
+      return;
+    }
     renderAllowlist(entries);
   } catch (error) {
+    if (read !== allowlistRead) return;
     console.error("Failed to load allowlist", error);
-    renderAllowlist([]);
+    allowlistState = null;
+    renderAllowlistMutationState();
   }
 }
 
@@ -875,6 +898,7 @@ function renderAllowlist(entries = []) {
     removeButton.className = "secondary-button small allowlist-remove";
     removeButton.textContent = t("uiRemove");
     removeButton.setAttribute("data-hostname", hostname);
+    removeButton.dataset.revision = String(allowlistState.configRevision);
 
     item.appendChild(hostLine);
     item.appendChild(removeButton);
@@ -884,12 +908,14 @@ function renderAllowlist(entries = []) {
 }
 
 function renderAllowlistMutationState() {
-  const disabled = paywalled || pendingAllowlistMutations !== 0;
+  const disabled = !entitlementLoaded || paywalled || !allowlistState ||
+    allowlistState.paused || pendingAllowlistMutations !== 0;
   if (allowlistInput) {
     allowlistInput.disabled = disabled;
   }
   if (allowlistAddButton) {
     allowlistAddButton.disabled = disabled;
+    allowlistConfirm.disabled = disabled;
   }
   if (allowlistListEl) {
     allowlistListEl.querySelectorAll(".allowlist-remove").forEach((button) => {
@@ -909,13 +935,32 @@ async function runAllowlistMutation(action) {
   }
 }
 
-async function handleAllowlistSubmit(event) {
+async function handleAllowlistSubmit(event, confirmedHost) {
   event.preventDefault();
-  if (!allowlistInput) {
+  const state = allowlistState;
+  if (!allowlistInput || allowlistInput.disabled || !state || state.paused) {
     return;
   }
-  const hostname = normalizeHostname(allowlistInput.value);
-  if (!hostname) {
+  const hostname = normalizeHostname(allowlistInput.value, !!confirmedHost);
+  if (confirmedHost && hostname !== confirmedHost) {
+    updateAllowlistPreview();
+    return;
+  }
+  if (!hostname || isListedPublicSuffix(hostname) || isInternalUnfilteredHostname(hostname)) {
+    const message = hostname && isInternalUnfilteredHostname(hostname)
+      ? "popupSiteExcluded" : "optionsSiteRequired";
+    allowlistInput.setCustomValidity(t(message));
+    // A filename can also be a domain. Keep the original text and require
+    // a separate, explicit choice of the validated first site.
+    const first = !hostname && normalizeHostname(allowlistInput.value, true);
+    if (first && !isListedPublicSuffix(first) && !isInternalUnfilteredHostname(first)) {
+      allowlistConfirm.value = first;
+      allowlistConfirm.textContent = t("optionsAllowOnlyHost", [first]);
+      allowlistConfirm.hidden = false;
+      allowlistConfirm.focus();
+      return;
+    }
+    allowlistInput.reportValidity();
     return;
   }
   await runAllowlistMutation(async () => {
@@ -923,22 +968,28 @@ async function handleAllowlistSubmit(event) {
       const result = await chrome.runtime.sendMessage({
         what: "setFilteringMode",
         hostname,
+        expectedRevision: state.configRevision,
         level: MODE_NONE
       });
-      if (result && typeof result === "object" && result.error) {
-        await refreshAllowlist();
+      if (result === MODE_NONE) {
+        allowlistInput.value = "";
+        updateAllowlistPreview();
+      } else if (result?.error && result.error !== "stale_filtering_mode_revision") {
         throw new Error(String(result.error));
       }
-      allowlistInput.value = "";
-      await refreshAllowlist();
     } catch (error) {
       console.error("Failed to add allowlisted site", error);
+    } finally {
+      await refreshAllowlist();
     }
   });
 }
 
 async function handleAllowlistRemove(hostname, button) {
-  if (!hostname) {
+  const state = allowlistState;
+  if (!state || state.paused || button.disabled || !state.entries.includes(hostname) ||
+      button.dataset.revision !== String(state.configRevision)) {
+    await refreshAllowlist();
     return;
   }
   await runAllowlistMutation(async () => {
@@ -946,20 +997,20 @@ async function handleAllowlistRemove(hostname, button) {
       button.textContent = t("uiRemoving");
     }
     try {
-      const defaultMode = await chrome.runtime.sendMessage({ what: "getDefaultFilteringMode" });
+      // Never ask the single-site setter to remove an inherited exception.
+      // Submit the exact displayed change once, without retrying a stale edit.
       const result = await chrome.runtime.sendMessage({
-        what: "setFilteringMode",
-        hostname,
-        level: Number(defaultMode)
+        what: "setFilteringModeDetails",
+        expectedRevision: state.configRevision,
+        modes: { ...state.modes, none: state.modes.none.filter(hn => hn !== hostname) }
       });
-      if (result && typeof result === "object" && result.error) {
-        await refreshAllowlist();
+      if (result?.error && result.error !== "stale_filtering_mode_revision") {
         throw new Error(String(result.error));
       }
-      await refreshAllowlist();
     } catch (error) {
       console.error("Failed to remove allowlisted site", error);
     } finally {
+      await refreshAllowlist();
       if (button) {
         button.textContent = t("uiRemove");
       }
@@ -967,7 +1018,7 @@ async function handleAllowlistRemove(hostname, button) {
   });
 }
 
-function normalizeHostname(value) {
+function normalizeHostname(value, confirmed = false) {
   if (!value) {
     return null;
   }
@@ -975,16 +1026,47 @@ function normalizeHostname(value) {
   if (!candidate) {
     return null;
   }
-  if (!candidate.includes("://")) {
+  // The text field can strip newlines on paste. Reject a second address
+  // before URL parsing silently treats it as part of the first site's path.
+  // Keep single URLs with ordinary punctuation or a nested redirect parameter.
+  const path = candidate.split(/[?#]/, 1)[0];
+  if (/[\s,;]https?:\/\//i.test(candidate) || /\/https?:\/\//i.test(path) ||
+      /[\r\n\t\\]/.test(candidate)) return null;
+  // Punctuation in a query or fragment is common in redirect links.
+  // A separate site after whitespace still needs an explicit choice.
+  const tokens = confirmed ? [] : [
+    ...path.split(/[\s,;]+/).slice(1),
+    ...candidate.slice(path.length).split(/\s+/).slice(1),
+  ];
+  for (const token of tokens) {
+    if (!token || !/[.\[:\u3002\uff0e\uff61]/.test(token)) continue;
+    let host;
+    try { host = new URL('https://' + token).hostname.replace(/\.+$/, ''); }
+    catch { continue; }
+    if (host.startsWith('[') || /^\d+\.\d+\.\d+\.\d+$/.test(host) ||
+        (host.includes('.') && isListedPublicSuffix(host.split('.').pop()))) return null;
+  }
+  if (!/^https?:\/\/[^/?#\s]/i.test(candidate)) {
+    // A scheme with a missing slash must never become an intranet host.
+    // A numeric port after a bare hostname is valid, including on localhost.
+    if (/^[a-z][a-z0-9+.-]*:/i.test(candidate) &&
+        !/^[a-z][a-z0-9+.-]*:\d+(?:[/?#]|$)/i.test(candidate)) return null;
     candidate = `https://${candidate}`;
   }
   try {
     const url = new URL(candidate);
-    let hostname = url.hostname.toLowerCase();
-    hostname = hostname.replace(/\.+$/, "");
-    if (hostname.startsWith("www.")) {
-      hostname = hostname.slice(4);
-    }
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
+    // A single DNS root dot is valid. Multiple dots can match a different
+    // browser rule than the bare hostname shown in Allowed Sites.
+    if (url.hostname.endsWith("..")) return null;
+    const hostname = url.hostname.toLowerCase().replace(/\.$/, "");
+    // URL accepts some list separators as literal hostname characters.
+    // Preserve parsed IPv6 addresses and single-label local names.
+    if (!hostname.startsWith("[") && /[^a-z0-9._-]/.test(hostname)) return null;
+    // The worker reserves all-urls and * for the global switch. Chromium
+    // can also serialize a wildcard in the hostname as %2a.
+    if (hostname === "all-urls" || /[*%]/.test(hostname) || hostname.length > 253 ||
+        hostname.split(".").some(label => !label || label.length > 63)) return null;
     return hostname || null;
   } catch (_error) {
     return null;

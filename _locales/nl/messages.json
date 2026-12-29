@@ -458,6 +458,31 @@
       }
     }
   },
+  "popupScopeCancel": {
+    "message": "Annuleren"
+  },
+  "popupScopeAllowQuestion": {
+    "message": "Bescherming voor $DOMAIN$ en alle subdomeinen uitschakelen? Ze blijven toegestaan wanneer de bescherming wordt hervat.",
+    "placeholders": {
+      "domain": {
+        "content": "$1"
+      }
+    }
+  },
+  "popupScopeQuestion": {
+    "message": "Bescherming inschakelen voor $DOMAIN$ en alle subdomeinen?",
+    "placeholders": {
+      "domain": {
+        "content": "$1"
+      }
+    }
+  },
+  "trialUnitLocale": {
+    "message": "nl"
+  },
+  "subscriptionTrialLastMinute": {
+    "message": "De gratis bescherming eindigt over minder dan een minuut."
+  },
   "subscriptionTrial": {
     "message": "Gratis bescherming eindigt over $REMAINING$.",
     "placeholders": {
@@ -542,6 +567,23 @@
   },
   "optionsAllowedSitesAddButton": {
     "message": "Site toevoegen"
+  },
+  "optionsAllowOnlyHost": {
+    "message": "Alleen $HOST$ toestaan",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      }
+    }
+  },
+  "popupSiteExcluded": {
+    "message": "Deze site is altijd toegestaan"
+  },
+  "optionsSiteRequired": {
+    "message": "Voer één webadres tegelijk in, bijvoorbeeld example.com."
+  },
+  "optionsAllowedSitesPaused": {
+    "message": "De bescherming is gepauzeerd. Hervat de bescherming om websites toe te voegen of te verwijderen."
   },
   "optionsAllowedSitesEmpty": {
     "message": "Nog geen sites toegevoegd."
@@ -695,11 +737,44 @@
     "description": "Link label for reactivating expired protection, not reinstalling the extension or recovering files."
   },
   "youtubeAdFeedbackRestoreAria": {
-    "message": "Talon Defender opnieuw activeren op de prijspagina",
-    "description": "Accessible link label for reactivating protection on the pricing page."
+    "message": "Talon Defender opnieuw activeren (abonnementen bekijken)",
+    "description": "Accessible link label for viewing plans after the trial ends."
   },
   "uiPartial": {
     "message": "Gedeeltelijk actief"
+  },
+  "youtubeDailyReady": {
+    "message": "Wil je deze YouTube-advertentie overslaan?"
+  },
+  "youtubeDailySkip": {
+    "message": "Advertentie gratis overslaan"
+  },
+  "youtubeDailyUsed": {
+    "message": "Je hebt vandaag al gratis een advertentie overgeslagen. Schakel je bescherming weer in om YouTube-advertenties automatisch over te slaan."
+  },
+  "youtubeDailyUpgrade": {
+    "message": "Onbeperkt advertenties overslaan"
+  },
+  "youtubeDailyClose": {
+    "message": "Sluiten"
+  },
+  "youtubeReviewBack": {
+    "message": "Terug naar je video!"
+  },
+  "youtubeReviewSkipped": {
+    "message": "Weer een advertentie overgeslagen!"
+  },
+  "youtubeReviewShortened": {
+    "message": "Weer een advertentie ingekort!"
+  },
+  "youtubeReviewQuestion": {
+    "message": "Steun Talon Defender met een korte beoordeling."
+  },
+  "youtubeReviewLater": {
+    "message": "Misschien later"
+  },
+  "youtubeReviewDismiss": {
+    "message": "Sluiten en niet meer vragen"
   },
   "popupReviewPrompt": {
     "message": "Beoordeel Talon Defender alstublieft"

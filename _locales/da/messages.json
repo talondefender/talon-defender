@@ -458,6 +458,31 @@
       }
     }
   },
+  "popupScopeCancel": {
+    "message": "Annuller"
+  },
+  "popupScopeAllowQuestion": {
+    "message": "Vil du slå beskyttelsen fra for $DOMAIN$ og alle underdomæner? De forbliver tilladt, når beskyttelsen genoptages.",
+    "placeholders": {
+      "domain": {
+        "content": "$1"
+      }
+    }
+  },
+  "popupScopeQuestion": {
+    "message": "Vil du slå beskyttelse til for $DOMAIN$ og alle underdomæner?",
+    "placeholders": {
+      "domain": {
+        "content": "$1"
+      }
+    }
+  },
+  "trialUnitLocale": {
+    "message": "da"
+  },
+  "subscriptionTrialLastMinute": {
+    "message": "Gratis beskyttelse slutter om mindre end et minut."
+  },
   "subscriptionTrial": {
     "message": "Gratis beskyttelse slutter om $REMAINING$.",
     "placeholders": {
@@ -542,6 +567,23 @@
   },
   "optionsAllowedSitesAddButton": {
     "message": "Tilføj websted"
+  },
+  "optionsAllowOnlyHost": {
+    "message": "Tillad kun $HOST$",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      }
+    }
+  },
+  "popupSiteExcluded": {
+    "message": "Dette websted er altid tilladt"
+  },
+  "optionsSiteRequired": {
+    "message": "Indtast én webadresse ad gangen, f.eks. example.com."
+  },
+  "optionsAllowedSitesPaused": {
+    "message": "Beskyttelsen er sat på pause. Genoptag beskyttelsen for at tilføje eller fjerne websteder."
   },
   "optionsAllowedSitesEmpty": {
     "message": "Ingen websteder tilføjet endnu."
@@ -695,11 +737,44 @@
     "description": "Link label for reactivating expired protection, not reinstalling the extension or recovering files."
   },
   "youtubeAdFeedbackRestoreAria": {
-    "message": "Genaktivér Talon Defender på prissiden",
-    "description": "Accessible link label for reactivating protection on the pricing page."
+    "message": "Genaktivér Talon Defender (se abonnementer)",
+    "description": "Accessible link label for viewing plans after the trial ends."
   },
   "uiPartial": {
     "message": "Delvist aktiv"
+  },
+  "youtubeDailyReady": {
+    "message": "Vil du springe denne YouTube-annonce over?"
+  },
+  "youtubeDailySkip": {
+    "message": "Spring annoncen over gratis"
+  },
+  "youtubeDailyUsed": {
+    "message": "Du har allerede sprunget en annonce over gratis i dag. Genaktivér din beskyttelse for automatisk at springe YouTube-annoncer over."
+  },
+  "youtubeDailyUpgrade": {
+    "message": "Spring alle de annoncer over, du vil"
+  },
+  "youtubeDailyClose": {
+    "message": "Luk"
+  },
+  "youtubeReviewBack": {
+    "message": "Tilbage til din video!"
+  },
+  "youtubeReviewSkipped": {
+    "message": "Endnu en annonce sprunget over!"
+  },
+  "youtubeReviewShortened": {
+    "message": "Endnu en annonce forkortet!"
+  },
+  "youtubeReviewQuestion": {
+    "message": "Støt Talon Defender med en hurtig bedømmelse."
+  },
+  "youtubeReviewLater": {
+    "message": "Måske senere"
+  },
+  "youtubeReviewDismiss": {
+    "message": "Luk, og spørg ikke igen"
   },
   "popupReviewPrompt": {
     "message": "Bedøm venligst Talon Defender"

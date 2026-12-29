@@ -20,6 +20,8 @@
 */
 
 import { createCommunitySyncCoordinator } from './community-sync-coordinator.js';
+import { createYoutubeReviewHandler } from './youtube-review-policy.js';
+import { createDailySkip, isCurrentWatchPage, prepareDailyControls, executeDailySkip } from './youtube-daily-skip.js';
 import {
     MODE_NONE,
     MODE_BASIC,
@@ -86,14 +88,17 @@ import {
     isIgnorableRuntimeError,
 } from './utils.js';
 import {
+    accessEndMs,
     computeEntitlementState,
     getTrialReminderWhen,
+    isTrialReminderOnCooldown,
     normalizeAndValidateLicenseKey,
     runDurableEntitlementEffects,
     shouldForceCommunitySyncAfterEntitlementRefresh,
     shouldEnablePaywallForStatus,
     shouldRecordTrialReminderShown,
 } from './entitlement-logic.js';
+import { TRIAL_EXPIRED_URL } from '../shared/links.js';
 import {
     AUTO_BACKOFF_SIGNAL_WINDOW_MS,
     BREAKAGE_SUBSYSTEM_IDS,
@@ -1516,14 +1521,17 @@ const readPopupPanelSummary = async ({ hostname = '' } = {}) => {
         return { startupReady: false, entitlementStatus: entitlement };
     }
     const sanitizedHostname = sanitizeModeHostname(hostname);
-    const [ defaultMode, level ] = await Promise.all([
+    const [ defaultMode, level, diagnostics, pending ] = await Promise.all([
         getDefaultFilteringMode(),
         sanitizedHostname !== ''
             ? getFilteringMode(sanitizedHostname)
             : getDefaultFilteringMode(),
+        readInjectableSyncDiagnostics().catch(() => null),
+        readLocalStrict(CONTENT_SCRIPT_REGISTRATION_MUTATION_JOURNAL_KEY).catch(() => true),
     ]);
     return {
         startupReady: isStartupCoreReady(),
+        registrationReady: diagnostics?.ok === true && !isDurableDirtyMarker(pending),
         defaultFilteringMode: defaultMode,
         level,
         entitlementStatus: entitlement,
@@ -3161,15 +3169,14 @@ const UBOL_ORIGIN = runtime.getURL('').replace(/\/$/, '').toLowerCase();
 const INSTALL_WELCOME_URL = 'https://talondefender.com/welcome/?source=install';
 const FIRST_POPUP_WELCOME_BASE_URL = 'https://talondefender.com/welcome-live/';
 const UNINSTALL_PAGE_BASE_URL = 'https://talondefender.com/uninstall/';
-const TRIAL_EXPIRED_REMINDER_BASE_URL = 'https://talondefender.com/trial-expired/';
 const FIRST_POPUP_WELCOME_SOURCE = 'first_popup_open';
 const TRIAL_EXPIRED_REMINDER_SOURCE = 'trial_expired_reminder';
 const FIRST_POPUP_WELCOME_PENDING_KEY = 'firstPopupWelcomePending';
 const FIRST_POPUP_WELCOME_SEEN_KEY = 'firstPopupWelcomeSeenAt';
 const TRIAL_EXPIRED_REMINDER_LAST_SHOWN_KEY = 'trialExpiredReminderLastShownMs';
+const TRIAL_EXPIRED_REMINDER_FOLLOW_UP_KEY = 'trialExpiredReminderFollowUpPending';
+const TRIAL_EXPIRED_REMINDER_UNSAVED_KEY = 'trialExpiredReminderUnsaved';
 const TRIAL_EXPIRED_REMINDER_ALARM = 'trial-expired-reminder';
-const TRIAL_EXPIRED_REMINDER_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
-const TRIAL_EXPIRED_REMINDER_INITIAL_DELAY_MS = 2 * 60 * 1000;
 const TRIAL_EXPIRED_REMINDER_PERIOD_MINUTES = 12 * 60;
 
 const buildFirstPopupWelcomeURL = (source = FIRST_POPUP_WELCOME_SOURCE) => {
@@ -3197,7 +3204,7 @@ const buildTrialExpiredReminderURL = (
     if (typeof version === 'string' && version !== '') {
         params.set('version', version);
     }
-    return `${TRIAL_EXPIRED_REMINDER_BASE_URL}?${params.toString()}`;
+    return `${TRIAL_EXPIRED_URL}?${params.toString()}`;
 };
 
 const configureUninstallURL = (source = 'extension_uninstall') => {
@@ -3312,6 +3319,8 @@ const PAYWALL_RULE_PRIORITY = 3000000;
 let entitlementStatus = { status: 'trial' };
 let entitlementInitialized = false;
 let paywallActive = false;
+// The allow-all rule takes effect before automatic scripts have stopped.
+let expiredYoutubeFeedbackReady = false;
 let registrationMutationsSuspendedForPaywall = false;
 let lifecycleRuntimeRefreshSuspendedForPaywall = false;
 let livePageMutationGeneration = 0;
@@ -3556,7 +3565,10 @@ const sanitizeModeHostname = value => {
     if (normalized === 'all-urls' || normalized === '*') { return 'all-urls'; }
     try {
         const parsed = new URL(`https://${normalized}`);
-        return parsed.hostname.toLowerCase();
+        if (parsed.hostname.endsWith('..')) { return ''; }
+        const hostname = parsed.hostname.toLowerCase().replace(/\.$/, '');
+        // Only an explicit global marker can change the global mode.
+        return hostname === 'all-urls' || hostname === '*' ? '' : hostname;
     } catch {
     }
     return '';
@@ -4237,8 +4249,8 @@ if ( browser.tabs?.onRemoved ) {
     });
 }
 
-async function setFilteringMode(hostname, afterLevel) {
-    return setFilteringModeRaw(hostname, afterLevel);
+async function setFilteringMode(hostname, afterLevel, expectedRevision) {
+    return setFilteringModeRaw(hostname, afterLevel, expectedRevision);
 }
 
 async function setFilteringModeDetails(details, expectedRevision) {
@@ -4407,21 +4419,19 @@ async function syncRegionalRulesetOptOutState(enabledRulesets) {
     return true;
 }
 
-// Serialize the local read/modify/write across tabs. Only successful hides call this.
-const bannerOfferKey = 'bannerManualHideOfferV1';
-let bannerHideWrites = Promise.resolve();
-function recordBannerHide() {
-    const update = bannerHideWrites.then(async () => {
-        const state = await readLocalStrict(bannerOfferKey);
-        const previous = Number.isInteger(state?.hides) ? Math.max(0, state.hides) : 0;
-        const hides = previous + 1;
-        const offer = hides >= 3;
-        await browser.storage.local.set({ [bannerOfferKey]: { hides: offer ? 0 : hides } });
-        return { offer };
-    });
-    bannerHideWrites = update.catch(() => {});
-    return update;
-}
+let handleYoutubeReview;
+const getReviewHandler = () => handleYoutubeReview ??= createYoutubeReviewHandler({
+    storage: browser.storage,
+    policy: readYoutubeFeedbackPolicy,
+    openTab: url => browser.tabs.create({ url, active: true }),
+});
+let dailyYoutubeSkip;
+const getDailyYoutubeSkip = () => dailyYoutubeSkip ??= createDailySkip({
+    storage: browser.storage,
+    policy: readYoutubeFeedbackPolicy,
+    prepare: target => prepareDailyControls(browser.scripting, target),
+    execute: details => executeDailySkip(browser.scripting, details),
+});
 
 const readYoutubeFeedbackPolicy = async sender => {
     const hostname = normalizeHttpHostname(sender?.url || '');
@@ -4438,7 +4448,10 @@ const readYoutubeFeedbackPolicy = async sender => {
     const [ status, level ] = await Promise.all([
         readPopupEntitlementSnapshot(), getFilteringMode(hostname),
     ]);
-    if ( !['paid', 'trial', 'expired'].includes(status?.status) ) {
+    // The observer can wake before the expiry alarm or during cleanup.
+    // Its normal retry and the completion notification will request fresh policy.
+    if ( !['paid', 'trial', 'expired'].includes(status?.status) ||
+        (status.status === 'expired' && !expiredYoutubeFeedbackReady) ) {
         return { ready: false, enabled: false, expired: false };
     }
     let backedOff = false;
@@ -4453,6 +4466,10 @@ const readYoutubeFeedbackPolicy = async sender => {
         ready: true,
         enabled: level !== MODE_NONE && backedOff === false,
         expired: status.status === 'expired',
+        ...(status.status === 'expired' && status.trialEndMs > 0 && status.trialEndMs <= now &&
+            level !== MODE_NONE && !backedOff && !sender.tab.incognito &&
+            isCurrentWatchPage(sender)
+            ? { dailyEligible: true } : {}),
         ...(nextBoundary ? { refreshAfterMs: nextBoundary - now + 50 } : {}),
     };
 };
@@ -4462,11 +4479,47 @@ function notifyYoutubeFeedbackPolicyChanged() {
         const tabs = await browser.tabs?.query?.({
             url: [ '*://*.youtube.com/*', '*://*.youtube-nocookie.com/*' ],
         });
-        await Promise.allSettled((tabs || []).filter(tab => Number.isInteger(tab.id)).map(tab =>
-            browser.tabs.sendMessage(tab.id, { youtubeFeedbackPolicyChanged: true }, { frameId: 0 })
-        ));
+        await Promise.allSettled((tabs || []).filter(tab =>
+            Number.isInteger(tab.id) && !tab.discarded
+        ).map(refreshYoutubeFeedbackTab));
     }, { trailing: true });
     return notifyYoutubeFeedbackPolicyChanged.runner();
+}
+
+async function refreshYoutubeFeedbackTab(tab) {
+    const tabId = tab.id;
+    const received = await browser.tabs.sendMessage(
+        tabId, { youtubeFeedbackPolicyChanged: true }, { frameId: 0 }
+    ).catch(() => false);
+    if ( received === true || !startupComplete ) { return; }
+
+    // Manifest scripts only run on navigation. After an update the previous
+    // isolated world can still draw a banner, but can no longer receive policy.
+    // Bind the repair to this document so a navigation cannot inherit it.
+    const frame = await browser.webNavigation.getFrame({ tabId, frameId: 0 });
+    if ( !frame?.documentId || frame.documentLifecycle !== 'active' ||
+        !/(^|\.)youtube(?:-nocookie)?\.com$/i.test(normalizeHttpHostname(frame.url)) ) { return; }
+    const target = { tabId, documentIds: [ frame.documentId ] };
+    const [ probe ] = await executeRuntimeScriptWithTimeout({
+        target,
+        func: () => {
+            if ( globalThis.TalonYoutubeEntitlementObserverController ) { return false; }
+            // A live automatic handler may already own the feedback renderer.
+            if ( !globalThis.TalonYoutubeAdFeedbackController ) {
+                globalThis.TalonYoutubeFeedbackHandoff = true;
+            }
+            return true;
+        },
+    });
+    if ( probe?.result !== true ) { return; }
+    await executeRuntimeScriptWithTimeout({
+        target,
+        files: [
+            'js/scripting/youtube-ad-feedback.js',
+            'js/scripting/youtube-review.js',
+            'js/scripting/youtube-entitlement-observer.js',
+        ],
+    });
 }
 
 function stopIsolatedRuntimeControllers() {
@@ -5111,11 +5164,14 @@ async function reconcileYouTubeRuntimeForFrames(tabId, frameStates, { allow = tr
         });
     }
     if ( eligible.length ) {
-        await executeRuntimeRefreshLane(tabId, [ '/js/scripting/youtube-player-guard.js' ], {
+        await executeRuntimeRefreshLane(tabId, [
+            '/js/scripting/youtube-native-skip.js', '/js/scripting/youtube-player-guard.js',
+        ], {
             frameTargets: eligible.map(targetOf), world: 'MAIN', injectImmediately: true,
         });
         await executeRuntimeRefreshLane(tabId, [
             '/js/scripting/breakage-guard.js', '/js/scripting/youtube-ad-feedback.js',
+            '/js/scripting/youtube-review.js', '/js/scripting/youtube-skip-controls.js',
             '/js/scripting/youtube-ad-skip.js',
         ], { frameTargets: eligible.map(targetOf), injectImmediately: true });
     }
@@ -7056,8 +7112,9 @@ const normalizeReloadSensitiveArtifactManifest = async input => {
     ) {
         return null;
     }
-    const entries = Object.entries(input.resources).sort((a, b) =>
-        a[0].localeCompare(b[0])
+    // Match the generator's default Array.sort() ordering in every locale.
+    const entries = Object.entries(input.resources).sort(([a], [b]) =>
+        a < b ? -1 : a > b ? 1 : 0
     );
     if ( entries.length === 0 || entries.length > 2048 ) { return null; }
     const resources = {};
@@ -8547,6 +8604,7 @@ function resumeRegistrationMutationsAfterPaywall() {
 }
 
 async function enablePaywallNow({ broadcast = true } = {}) {
+    expiredYoutubeFeedbackReady = false;
     // Resolve any document-runtime startup waiters before terminators drain
     // their readiness promises. Otherwise an expired cold start can form a
     // cycle: paywall cleanup waits for a script which is waiting for startup.
@@ -8702,6 +8760,7 @@ async function enablePaywallNow({ broadcast = true } = {}) {
             ).join('; ')}`
         );
     }
+    expiredYoutubeFeedbackReady = true;
     if (broadcast) {
         broadcastMessage({ entitlement: entitlementStatus });
     }
@@ -8709,6 +8768,7 @@ async function enablePaywallNow({ broadcast = true } = {}) {
 }
 
 async function clearPaywallAllowAllRulesNow() {
+    expiredYoutubeFeedbackReady = false;
     return raceWithTimeout(
         trackPaywallMutation(dnr.setAllowAllRules(
             PAYWALL_RULE_BASE_ID,
@@ -8775,23 +8835,73 @@ async function disablePaywallNow({ broadcast = true } = {}) {
 
 async function scheduleEntitlementAlarms(status) {
     if (browser.alarms?.create === undefined) { return; }
-    // Hourly: catches trial expiry even if the browser was asleep.
+    // Keep the hourly fallback for a browser that slept through a deadline.
     await browser.alarms.create(ENTITLEMENT_CHECK_ALARM, {
         delayInMinutes: 60,
         periodInMinutes: 60,
     });
 
-    if (status?.status === 'trial' && typeof status.trialEndMs === 'number') {
-        const when = status.trialEndMs + 2000;
-        if (Number.isFinite(when) && when > Date.now()) {
-            await browser.alarms.create(ENTITLEMENT_EXPIRE_ALARM, { when });
-            return;
-        }
+    const end = accessEndMs(status);
+    if (end > 0) {
+        // The alarm re-reads access, including any renewal or remaining trial.
+        // Preserve the existing trial delay. A paid deadline can pass while
+        // creating the hourly alarm, so still request a check in that case.
+        const when = Math.max(Date.now() + 1, end + (status.status === 'trial' ? 2000 : 0));
+        await browser.alarms.create(ENTITLEMENT_EXPIRE_ALARM, { when });
+        return;
     }
     await browser.alarms?.clear?.(ENTITLEMENT_EXPIRE_ALARM);
 }
 
-async function scheduleTrialExpiredReminderAlarm(status) {
+// A tab that opened successfully must count even if local storage rejected
+// the write. Keep the receipt across worker wakes and retry on the next
+// status check. Memory also covers a temporary session storage failure.
+let unsavedTrialReminder;
+
+async function saveTrialReminderTiming(timing) {
+    try {
+        await browser.storage.local.set({
+            [TRIAL_EXPIRED_REMINDER_LAST_SHOWN_KEY]: timing.lastShownMs,
+            [TRIAL_EXPIRED_REMINDER_FOLLOW_UP_KEY]: timing.followUpPending,
+        });
+    } catch (reason) {
+        ubolErr(reason);
+        unsavedTrialReminder = timing;
+        await writeSessionStrict(TRIAL_EXPIRED_REMINDER_UNSAVED_KEY, timing).catch(ubolErr);
+        return;
+    }
+    if (unsavedTrialReminder) await clearUnsavedTrialReminder();
+}
+
+async function clearUnsavedTrialReminder() {
+    unsavedTrialReminder = undefined;
+    await browser.storage.session.remove(TRIAL_EXPIRED_REMINDER_UNSAVED_KEY).catch(ubolErr);
+}
+
+async function readTrialReminderTiming() {
+    const saved = await browser.storage.local.get([
+        TRIAL_EXPIRED_REMINDER_LAST_SHOWN_KEY, TRIAL_EXPIRED_REMINDER_FOLLOW_UP_KEY,
+    ]);
+    const shown = Number(saved[TRIAL_EXPIRED_REMINDER_LAST_SHOWN_KEY]);
+    const timing = {
+        lastShownMs: Number.isFinite(shown) && shown > 0 ? shown : 0,
+        followUpPending: saved[TRIAL_EXPIRED_REMINDER_FOLLOW_UP_KEY] === true,
+    };
+    const pending = unsavedTrialReminder ??
+        await readSessionStrict(TRIAL_EXPIRED_REMINDER_UNSAVED_KEY).catch(ubolErr);
+    if (!pending) return timing;
+    if (Number.isFinite(pending.lastShownMs) && pending.lastShownMs > timing.lastShownMs &&
+        typeof pending.followUpPending === 'boolean') {
+        unsavedTrialReminder = pending;
+        await saveTrialReminderTiming(pending);
+        return pending;
+    }
+    // A newer durable receipt always wins, even if session cleanup failed.
+    await clearUnsavedTrialReminder();
+    return timing;
+}
+
+async function scheduleTrialExpiredReminderAlarm(status, timing) {
     if (browser.alarms?.create === undefined) { return; }
 
     if (shouldEnablePaywallForStatus(status) === false) {
@@ -8799,22 +8909,20 @@ async function scheduleTrialExpiredReminderAlarm(status) {
         return;
     }
 
+    timing ??= await readTrialReminderTiming();
     const now = Date.now();
-    const storedLastShown = Number(
-        await readLocalStrict(TRIAL_EXPIRED_REMINDER_LAST_SHOWN_KEY)
-    ) || 0;
-    const when = getTrialReminderWhen({
-        status,
-        now,
-        lastShownMs: storedLastShown,
-        initialDelayMs: TRIAL_EXPIRED_REMINDER_INITIAL_DELAY_MS,
-        intervalMs: TRIAL_EXPIRED_REMINDER_INTERVAL_MS,
-    });
+    const when = getTrialReminderWhen({ status, now, ...timing });
     if (Number.isFinite(when) === false) {
         await browser.alarms?.clear?.(TRIAL_EXPIRED_REMINDER_ALARM);
         return;
     }
 
+    // Status reads and worker restarts must not restart the two-minute wait.
+    // A new cooldown still supersedes any earlier alarm.
+    const alarm = await browser.alarms.get(TRIAL_EXPIRED_REMINDER_ALARM);
+    if (alarm?.scheduledTime === when ||
+        (alarm?.scheduledTime > now && alarm.scheduledTime < when &&
+            !isTrialReminderOnCooldown({ now, ...timing }))) return;
     await browser.alarms.create(TRIAL_EXPIRED_REMINDER_ALARM, {
         when,
         periodInMinutes: TRIAL_EXPIRED_REMINDER_PERIOD_MINUTES,
@@ -8822,19 +8930,14 @@ async function scheduleTrialExpiredReminderAlarm(status) {
 }
 
 async function maybeShowTrialExpiredReminder() {
-    const status = await enforceEntitlement({ verify: true });
+    const status = await enforceEntitlementNow({ verify: true });
     if (shouldEnablePaywallForStatus(status) === false) {
         await browser.alarms?.clear?.(TRIAL_EXPIRED_REMINDER_ALARM);
         return;
     }
 
-    const now = Date.now();
-    const lastShownMs = Number(
-        await readLocalStrict(TRIAL_EXPIRED_REMINDER_LAST_SHOWN_KEY)
-    ) || 0;
-    if (lastShownMs > 0 && (now - lastShownMs) < TRIAL_EXPIRED_REMINDER_INTERVAL_MS) {
-        return;
-    }
+    let timing = await readTrialReminderTiming();
+    if (isTrialReminderOnCooldown(timing)) return;
 
     const url = buildTrialExpiredReminderURL();
     let opened = false;
@@ -8845,9 +8948,10 @@ async function maybeShowTrialExpiredReminder() {
         ubolErr(`trial-expired-reminder/gotoURL/${reason}`);
     }
     if (shouldRecordTrialReminderShown(opened)) {
-        await localWrite(TRIAL_EXPIRED_REMINDER_LAST_SHOWN_KEY, now).catch(ubolErr);
+        timing = { lastShownMs: Date.now(), followUpPending: timing.lastShownMs === 0 };
+        await saveTrialReminderTiming(timing);
     }
-    await scheduleTrialExpiredReminderAlarm(status);
+    await scheduleTrialExpiredReminderAlarm(status, timing);
 }
 
 function enqueueEntitlementAction(
@@ -10062,11 +10166,26 @@ function onMessage(
             return true;
 
         case 'getYoutubeFeedbackPolicy':
-            readYoutubeFeedbackPolicy(sender).then(callback).catch(() => {
+            getDailyYoutubeSkip().describe(sender).then(callback).catch(() => {
                 callback({ ready: false, enabled: false, expired: false });
             });
             return true;
 
+        case 'useYoutubeDailySkip':
+            getDailyYoutubeSkip().use(sender).then(callback);
+            return true;
+
+        case 'youtubeReview':
+            if (sender?.id !== runtime.id) return false;
+            getReviewHandler()(request.action, sender, request.token).then(callback);
+            return true;
+
+        case 'popupReview':
+            if (!isTrustedExtensionSender(sender) || sender.url !== runtime.getURL('popup/popup.html')) return false;
+            getReviewHandler()(request.action, sender, request.token, 'popup').then(callback);
+            return true;
+
+        case 'bannerReview':
         case 'getBannerPreviewPolicy':
         case 'recordBannerManualHide': {
             const hostname = normalizeHttpHostname(sender?.url || '');
@@ -10076,6 +10195,12 @@ function onMessage(
                 callback({ enabled: false });
                 return true;
             }
+            // The worker alone authorizes a reservation after a successful hide.
+            if (what === 'bannerReview') {
+                if (request.action === 'hide') return false;
+                getReviewHandler()(request.action, sender, request.token, 'banner').then(callback);
+                return true;
+            }
             if ( !entitlementInitialized || !isStartupCoreReady() ) {
                 callback({ enabled: false, refreshAfterMs: 1000 });
                 return true;
@@ -10083,7 +10208,9 @@ function onMessage(
             Promise.all([readPopupEntitlementSnapshot(), getFilteringMode(hostname)])
                 .then(([status, level]) => {
                     const enabled = status.status === 'expired' && level > MODE_NONE;
-                    if (enabled && what === 'recordBannerManualHide') return recordBannerHide();
+                    if (enabled && what === 'recordBannerManualHide') {
+                        return getReviewHandler()('hide', sender, undefined, 'banner');
+                    }
                     if (enabled && level >= MODE_OPTIMAL && request.includeSelectors === true) {
                         return getRulesetDetails().then(details => manualBannerSelectors(hostname,
                             getStoredEnabledRulesetsSnapshot().filter(id => details.get(id)?.css?.specific > 0)
@@ -11002,10 +11129,15 @@ function onMessage(
             (async () => {
                 const { mutationResult: afterLevel } =
                     await reconcileFilteringModeMutation(
-                        () => setFilteringMode(hostname, level)
+                        () => setFilteringMode(hostname, level, request.expectedRevision)
                     );
                 callback(afterLevel);
             })().catch(async reason => {
+                if ( reason?.code === 'stale_filtering_mode_revision' || reason?.code === 'invalid_site_suffix' ||
+                    reason?.code === 'site_scope_confirmation_required' ) {
+                    callback({ error: reason.code, ok: false });
+                    return;
+                }
                 ubolErr(`setFilteringMode/${reason}`);
                 const durableLevel = await getFilteringMode(hostname)
                     .catch(() => MODE_NONE);
@@ -11315,7 +11447,7 @@ function onMessage(
                         });
                         return;
                     }
-                    if ( reason?.code === 'invalid_filtering_mode_revision' ) {
+                    if ( reason?.code === 'invalid_filtering_mode_revision' || reason?.code === 'invalid_site_suffix' ) {
                         callback({
                             ...before,
                             error: reason.code,
@@ -12530,6 +12662,8 @@ runtime.onMessageExternal.addListener((request, sender, respond) => {
 
     if ( supportsUserScripts && runtime.onUserScriptMessage ) {
     runtime.onUserScriptMessage.addListener((request, sender, callback) => {
+        if (['youtubeReview', 'useYoutubeDailySkip', 'popupReview', 'bannerReview',
+            'recordBannerManualHide'].includes(request?.what)) { return false; }
         const safeCallback = (response) => {
             try {
                 callback(response);
@@ -12740,7 +12874,8 @@ async function onAlarmAfterStartup(alarm) {
         return;
     }
     if (alarm?.name === TRIAL_EXPIRED_REMINDER_ALARM) {
-        await maybeShowTrialExpiredReminder();
+        // Serialize eligibility, the tab open and its receipt as one action.
+        await enqueueEntitlementAction(maybeShowTrialExpiredReminder);
         return;
     }
     if (alarm?.name === ENTITLEMENT_CHECK_ALARM || alarm?.name === ENTITLEMENT_EXPIRE_ALARM) {

@@ -46,7 +46,7 @@ import { ubolErr, ubolLog } from './debug.js';
 import { dnr } from './ext-compat.js';
 import { fetchJSON } from './fetch.js';
 import { getAdminRulesets } from './admin.js';
-import { hasBroadHostPermissions } from './utils.js';
+import { hasBroadHostPermissions, pausedSiteExceptions } from './utils.js';
 import { rulesFromText } from './dnr-parser.js';
 import {
     classifyCommunityRuleQuotaClass,
@@ -793,7 +793,8 @@ async function filteringModesToDNR(modes) {
         requestDomains.sort(),
         excludedRequestDomains.sort(),
         allowEverywhere,
-        TRUSTED_DIRECTIVE_PRIORITY
+        TRUSTED_DIRECTIVE_PRIORITY,
+        pausedSiteExceptions(modes)
     ).then(modified => {
         if ( modified === false ) { return; }
         ubolLog(`${allowEverywhere ? 'Enabled' : 'Disabled'} DNR filtering for ${noneCount} sites`);

@@ -104,7 +104,8 @@ export function normalizeFilteringModes(value) {
       if (typeof item !== "string") {
         return null;
       }
-      const hostname = item.trim();
+      const hostname = item.trim().replace(/\.+$/, "");
+      if (hostname === "all-urls" && item.trim() !== hostname) return null;
       if (hostname === "" || seen.has(hostname)) {
         continue;
       }
@@ -209,6 +210,45 @@ export async function applyFilteringModeMutationWithRetry({
       attempts: attempt + 1,
     };
   }
+}
+
+export const GLOBAL_PAUSE_SNAPSHOT_KEY = "globalPauseFilteringModesSnapshot";
+export const GLOBAL_PAUSE_SNAPSHOT_VERSION = 1;
+export const PAUSED_FILTERING_MODES = {
+  none: ["all-urls"],
+  basic: [],
+  optimal: [],
+  complete: []
+};
+
+export function parsePauseSnapshotRecord(value) {
+  const legacyModes = normalizeFilteringModes(value);
+  if (legacyModes !== null) {
+    return {
+      schemaVersion: 0,
+      revision: "legacy",
+      modes: legacyModes,
+      pausedModes: normalizeFilteringModes(PAUSED_FILTERING_MODES),
+    };
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+  if (value.schemaVersion !== GLOBAL_PAUSE_SNAPSHOT_VERSION ||
+      typeof value.revision !== "string" || value.revision === "") {
+    return null;
+  }
+  const modes = normalizeFilteringModes(value.modes);
+  const pausedModes = normalizeFilteringModes(value.pausedModes);
+  if (modes === null || pausedModes === null) {
+    return null;
+  }
+  return {
+    schemaVersion: value.schemaVersion,
+    revision: value.revision,
+    modes,
+    pausedModes,
+  };
 }
 
 export function mergeFilteringModeChanges(savedModes, pausedBaseline, currentModes) {

@@ -458,8 +458,33 @@
       }
     }
   },
+  "popupScopeCancel": {
+    "message": "취소"
+  },
+  "popupScopeAllowQuestion": {
+    "message": "$DOMAIN$ 및 모든 하위 도메인의 보호를 끄시겠습니까? 보호를 다시 시작해도 이 사이트들은 계속 허용됩니다.",
+    "placeholders": {
+      "domain": {
+        "content": "$1"
+      }
+    }
+  },
+  "popupScopeQuestion": {
+    "message": "$DOMAIN$ 및 모든 하위 도메인에서 보호 기능을 켜시겠습니까?",
+    "placeholders": {
+      "domain": {
+        "content": "$1"
+      }
+    }
+  },
+  "trialUnitLocale": {
+    "message": "ko"
+  },
+  "subscriptionTrialLastMinute": {
+    "message": "무료 보호가 1분 이내에 종료됩니다."
+  },
   "subscriptionTrial": {
-    "message": "무료 체험이 진행 중입니다. $REMAINING$ 종료됩니다.",
+    "message": "무료 보호가 $REMAINING$ 후에 종료됩니다.",
     "placeholders": {
       "remaining": {
         "content": "$1"
@@ -542,6 +567,23 @@
   },
   "optionsAllowedSitesAddButton": {
     "message": "사이트 추가"
+  },
+  "optionsAllowOnlyHost": {
+    "message": "$HOST$만 허용",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      }
+    }
+  },
+  "popupSiteExcluded": {
+    "message": "이 사이트는 항상 허용됩니다"
+  },
+  "optionsSiteRequired": {
+    "message": "example.com과 같이 사이트 주소를 한 번에 하나씩 입력하세요."
+  },
+  "optionsAllowedSitesPaused": {
+    "message": "보호가 일시 중지되었습니다. 사이트를 추가하거나 삭제하려면 보호를 다시 시작하세요."
   },
   "optionsAllowedSitesEmpty": {
     "message": "아직 추가된 사이트가 없습니다."
@@ -695,11 +737,44 @@
     "description": "Link label for reactivating expired protection, not reinstalling the extension or recovering files."
   },
   "youtubeAdFeedbackRestoreAria": {
-    "message": "요금 안내 페이지에서 Talon Defender 다시 활성화",
-    "description": "Accessible link label for reactivating protection on the pricing page."
+    "message": "Talon Defender 다시 활성화 (요금제 보기)",
+    "description": "Accessible link label for viewing plans after the trial ends."
   },
   "uiPartial": {
     "message": "일부 활성화"
+  },
+  "youtubeDailyReady": {
+    "message": "이 YouTube 광고를 건너뛸까요?"
+  },
+  "youtubeDailySkip": {
+    "message": "광고 무료로 건너뛰기"
+  },
+  "youtubeDailyUsed": {
+    "message": "오늘의 무료 광고 건너뛰기 기회를 이미 사용했어요. 보호 기능을 다시 켜면 YouTube 광고를 자동으로 건너뛸 수 있어요."
+  },
+  "youtubeDailyUpgrade": {
+    "message": "광고 무제한 건너뛰기"
+  },
+  "youtubeDailyClose": {
+    "message": "닫기"
+  },
+  "youtubeReviewBack": {
+    "message": "동영상으로 돌아왔어요!"
+  },
+  "youtubeReviewSkipped": {
+    "message": "광고를 또 건너뛰었어요!"
+  },
+  "youtubeReviewShortened": {
+    "message": "광고 시간을 또 단축했어요!"
+  },
+  "youtubeReviewQuestion": {
+    "message": "별점을 남겨 Talon Defender를 응원해 주세요. 잠깐이면 돼요."
+  },
+  "youtubeReviewLater": {
+    "message": "나중에"
+  },
+  "youtubeReviewDismiss": {
+    "message": "닫고 다시 묻지 않기"
   },
   "popupReviewPrompt": {
     "message": "Talon Defender를 평가해 주세요"

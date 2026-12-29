@@ -1,7 +1,14 @@
-import { t, pluralSuffix } from "../shared/i18n.js";
-import { SUBSCRIBE_URL, TRIAL_EXPIRED_URL, SUPPORT_URL, PRIVACY_URL, RECOVER_LICENSE_URL, CHROME_REVIEW_URL, EDGE_REVIEW_URL } from "../shared/links.js";
+import { createTrialCountdown, t, pluralSuffix } from "../shared/i18n.js";
+import { accessEndMs } from "../js/entitlement-logic.js";
+import { isInternalUnfilteredHostname } from "../js/breakage-policy.js";
+import { isListedPublicSuffix } from "../js/site-key.js";
+import { SUBSCRIBE_URL, TRIAL_EXPIRED_URL, SUPPORT_URL, PRIVACY_URL, RECOVER_LICENSE_URL } from "../shared/links.js";
 import { ignoreRuntimeError, ignoreRuntimeLastError, isIgnorableRuntimeError } from "../js/runtime-errors.js";
 import {
+  GLOBAL_PAUSE_SNAPSHOT_KEY,
+  GLOBAL_PAUSE_SNAPSHOT_VERSION,
+  PAUSED_FILTERING_MODES,
+  parsePauseSnapshotRecord,
   applyFilteringModeMutationWithRetry,
   createSerializedActionQueue,
   filteringModesEqual,
@@ -32,6 +39,15 @@ const blockDomainButton = document.getElementById("blockDomain");
 const allowDomainButton = document.getElementById("allowDomain");
 const subscriptionCardEl = document.getElementById("subscriptionCard");
 const subscriptionStatusEl = document.getElementById("subscriptionStatus");
+const updateTrialCountdown = createTrialCountdown(subscriptionStatusEl, window, () => {
+  // Another view or a restarting worker can process expiry silently.
+  // Stop claiming protection until the worker confirms the current state.
+  protectionVerified = false;
+  subscriptionStatusEl.textContent = t("uiStatusUnavailable");
+  renderToggle(currentEnabledState);
+  renderAllowedSitesControls();
+  schedulePopupPanelRefresh({ restart: true });
+});
 const subscriptionSubstatusEl = document.getElementById("subscriptionSubstatus");
 const licenseFormEl = document.getElementById("licenseForm");
 const licenseKeyEl = document.getElementById("licenseKey");
@@ -67,6 +83,9 @@ let currentTabUrl = "";
 let defaultFilteringMode = MODE_OPTIMAL;
 let currentSiteLevel = MODE_OPTIMAL;
 let currentEnabledState = true;
+// null is still waiting for the first check. Cached preferences can drive
+// the switch, but only a worker reply can confirm active protection.
+let protectionVerified = null;
 let entitlementStatus = null;
 let paywalled = false;
 let licenseEntryVisible = false;
@@ -77,17 +96,9 @@ let filteringStateRevision = 0;
 let entitlementStatusRevision = 0;
 const filteringMutationQueue = createSerializedActionQueue();
 
-const GLOBAL_PAUSE_SNAPSHOT_KEY = "globalPauseFilteringModesSnapshot";
-const GLOBAL_PAUSE_SNAPSHOT_VERSION = 1;
 const ENTITLEMENT_LOCAL_STORAGE_KEY = "talonEntitlement";
 const FILTERING_MODE_STORAGE_KEY = "filteringModeDetails";
-const POPUP_REVIEW_RESPONDED_STORAGE_KEY = "popupReviewResponded";
-const PAUSED_FILTERING_MODES = {
-  none: ["all-urls"],
-  basic: [],
-  optimal: [],
-  complete: []
-};
+let refreshPopupReview;
 const TRIAL_PERIOD_MS = 7 * 24 * 60 * 60 * 1000;
 const HARD_DENY_ERROR_CODES = new Set([
   "INVALID_KEY",
@@ -128,6 +139,7 @@ try {
 
 init().catch((error) => {
   console.error("Popup init failed", error);
+  protectionVerified = false;
   // Fallback: never leave the popup blank if init fails unexpectedly.
   if (popupRootEl) {
     popupRootEl.hidden = false;
@@ -228,10 +240,11 @@ function wireRuntimeStateUpdates() {
     if (areaName !== "local") {
       return;
     }
-    if (changes[FILTERING_MODE_STORAGE_KEY]) {
+    const registrationChanged = changes.injectableSyncDiagnosticsV1;
+    if (changes[FILTERING_MODE_STORAGE_KEY] || registrationChanged) {
       filteringStateRevision += 1;
     }
-    if (changes[ENTITLEMENT_LOCAL_STORAGE_KEY] || changes[FILTERING_MODE_STORAGE_KEY]) {
+    if (changes[ENTITLEMENT_LOCAL_STORAGE_KEY] || changes[FILTERING_MODE_STORAGE_KEY] || registrationChanged) {
       schedulePopupPanelRefresh({ restart: true });
     }
   });
@@ -371,6 +384,13 @@ function showInitialPopupShell() {
   renderFilterCatalog(null);
   setToggleLoading(true);
   schedulePopupLoadingFailSafe();
+  // Repeated startup-pending replies must eventually become a real warning.
+  self.setTimeout(() => {
+    if (protectionVerified !== null) return;
+    protectionVerified = false;
+    renderToggle(currentEnabledState);
+    renderAllowedSitesControls();
+  }, POPUP_LOADING_FAILSAFE_MS);
 }
 
 function clearPopupLoadingFailSafe() {
@@ -480,18 +500,13 @@ async function hydrateFromLocalCache() {
   try {
     const cached = await runWithTimeout(() => chrome.storage.local.get([
       ENTITLEMENT_LOCAL_STORAGE_KEY,
-      FILTERING_MODE_STORAGE_KEY,
-      POPUP_REVIEW_RESPONDED_STORAGE_KEY
+      FILTERING_MODE_STORAGE_KEY
     ]), {
       timeoutMs: POPUP_STORAGE_TIMEOUT_MS,
       label: "popup local cache read timeout"
     });
     cachedEntitlement = deriveStatusFromStoredEntitlement(cached?.[ENTITLEMENT_LOCAL_STORAGE_KEY]);
     cachedDefaultMode = deriveDefaultFilteringModeFromCache(cached?.[FILTERING_MODE_STORAGE_KEY]);
-    const reviewCard = document.getElementById("reviewCard");
-    if (reviewCard) {
-      reviewCard.hidden = cached?.[POPUP_REVIEW_RESPONDED_STORAGE_KEY] === true;
-    }
   } catch (_error) {
     return false;
   }
@@ -519,36 +534,6 @@ function createPauseSnapshotRecord(modes) {
     schemaVersion: GLOBAL_PAUSE_SNAPSHOT_VERSION,
     revision: `${Date.now().toString(36)}-${randomPart}`,
     modes: normalizedModes,
-    pausedModes,
-  };
-}
-
-function parsePauseSnapshotRecord(value) {
-  const legacyModes = normalizeFilteringModes(value);
-  if (legacyModes !== null) {
-    return {
-      schemaVersion: 0,
-      revision: "legacy",
-      modes: legacyModes,
-      pausedModes: normalizeFilteringModes(PAUSED_FILTERING_MODES),
-    };
-  }
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return null;
-  }
-  if (value.schemaVersion !== GLOBAL_PAUSE_SNAPSHOT_VERSION ||
-      typeof value.revision !== "string" || value.revision === "") {
-    return null;
-  }
-  const modes = normalizeFilteringModes(value.modes);
-  const pausedModes = normalizeFilteringModes(value.pausedModes);
-  if (modes === null || pausedModes === null) {
-    return null;
-  }
-  return {
-    schemaVersion: value.schemaVersion,
-    revision: value.revision,
-    modes,
     pausedModes,
   };
 }
@@ -683,12 +668,63 @@ function openUrlInTab(url) {
 }
 
 function wirePopupReview() {
-  const prompt = document.getElementById("reviewPrompt");
+  const card = document.getElementById("reviewCard");
   const stars = document.getElementById("reviewStars");
   const thanks = document.getElementById("reviewThanks");
-  if (!prompt || !stars || !thanks) { return; }
+  const later = document.getElementById("reviewLater");
+  const dismiss = document.getElementById("reviewDismiss");
+  if (!card || !stars || !thanks || !later || !dismiss || chrome.extension?.inIncognitoContext) return;
+  let started, timer, token, busy = false, finished = false, remaining = 8000;
+  const send = async (action, claim = token) => {
+    try { return await chrome.runtime.sendMessage({ what: "popupReview", action, token: claim }); }
+    catch { return {}; }
+  };
+  const finish = action => {
+    if (!token || finished) return;
+    finished = true;
+    clearTimeout(timer);
+    const rated = action === "store" || action === "rate";
+    if (rated) {
+      stars.hidden = later.hidden = dismiss.hidden = true;
+      thanks.hidden = false;
+    } else card.hidden = true;
+    void send(action);
+  };
+  const pause = () => {
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    remaining -= performance.now() - started;
+    timer = undefined;
+  };
+  const resume = () => {
+    if (!token || finished || timer !== undefined || card.matches(":hover,:focus-within")) return;
+    started = performance.now();
+    timer = setTimeout(() => finish("ignored"), remaining);
+  };
+  const eligible = () => !document.hidden && !popupRootEl.hidden &&
+    ["trial", "paid"].includes(entitlementStatus?.status);
+  const refresh = async () => {
+    if (!eligible()) {
+      finish("interrupted");
+      return;
+    }
+    if (busy || finished) return;
+    busy = true;
+    const grant = await send("open");
+    if (!grant?.token) return;
+    if (!eligible()) {
+      void send("release", grant.token);
+      busy = false;
+      return;
+    }
+    token = grant.token;
+    card.hidden = false;
+    if (!card.getClientRects().length) return finish("release");
+    const receipt = await send("shown");
+    if (!receipt?.shown) return finish("release");
+    resume();
+  };
   const buttons = Array.from(stars.querySelectorAll("[data-review-rating]"));
-  let submitted = false;
   const highlight = rating => buttons.forEach((button, index) => {
     button.textContent = index < rating ? "★" : "☆";
   });
@@ -699,28 +735,27 @@ function wirePopupReview() {
     button.addEventListener("pointerenter", () => highlight(rating));
     button.addEventListener("focus", () => highlight(rating));
     button.addEventListener("blur", () => highlight(0));
-    button.addEventListener("click", async () => {
-      if (submitted || !Number.isInteger(rating) || rating < 1 || rating > 5) { return; }
-      submitted = true;
-      // Keep the section's accessible heading while replacing its controls.
-      stars.hidden = true;
-      thanks.hidden = false;
-      try {
-        // Store only that a response was given, never its score. Finish this
-        // write before opening a store tab closes the popup.
-        await chrome.storage.local.set({ [POPUP_REVIEW_RESPONDED_STORAGE_KEY]: true });
-      } catch (error) {
-        console.warn("Could not remember the popup review response", error);
-      }
-      if (rating >= 4) {
-        openUrlInTab(/\bEdg\//.test(navigator.userAgent) ? EDGE_REVIEW_URL : CHROME_REVIEW_URL);
-      }
-    });
+    button.addEventListener("click", () => finish(rating >= 4 ? "store" : "rate"));
   }
+  later.addEventListener("click", () => finish("later"));
+  dismiss.addEventListener("click", () => finish("close"));
+  card.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      finish("close");
+    }
+  });
+  card.addEventListener("pointerenter", pause);
+  card.addEventListener("pointerleave", resume);
+  card.addEventListener("focusin", pause);
+  card.addEventListener("focusout", () => queueMicrotask(resume));
+  document.addEventListener("visibilitychange", refresh);
+  window.addEventListener("pagehide", () => finish("interrupted"));
+  return refresh;
 }
 
 function wireEvents() {
-  wirePopupReview();
+  refreshPopupReview = wirePopupReview();
   bindLicenseKeyFormatter(licenseKeyEl);
   bindLicenseKeyFormatter(expiredLicenseKeyEl);
 
@@ -903,7 +938,12 @@ async function resolveActiveHost() {
     currentTabUrl = "";
     if (active?.url) {
       const url = new URL(active.url);
-      currentHost = url.hostname;
+      if (url.protocol !== "https:" && url.protocol !== "http:") {
+        renderAllowedSitesControls();
+        return;
+      }
+      const hostname = url.hostname.endsWith("..") ? null : url.hostname.replace(/\.$/, "");
+      currentHost = hostname === "all-urls" || hostname === "*" ? null : hostname;
       currentTabUrl = url.toString();
     }
   } catch (_error) {
@@ -928,11 +968,27 @@ async function refreshPopupPanelData() {
     });
   } catch (error) {
     console.warn("Popup panel data read failed", error);
+    if (filteringRevision === filteringStateRevision) {
+      protectionVerified = false;
+      renderToggle(currentEnabledState);
+      renderAllowedSitesControls();
+    }
     throw error;
+  }
+
+  // A read started before expiry may arrive after it. Let the existing
+  // bounded retry handle it without rearming the elapsed countdown.
+  const snapshot = panelData?.entitlementStatus;
+  const end = accessEndMs(snapshot);
+  if (end > 0 && end <= Date.now()) {
+    return false;
   }
 
   // A response started before a click must not overwrite the user's mutation.
   if (filteringRevision === filteringStateRevision) {
+    if (protectionVerified !== null || panelData?.startupReady !== false || panelData?.error) {
+      protectionVerified = panelData?.startupReady === true && panelData.registrationReady === true;
+    }
     const nextDefaultMode = Number(panelData?.defaultFilteringMode);
     if (Number.isFinite(nextDefaultMode)) {
       defaultFilteringMode = nextDefaultMode;
@@ -946,54 +1002,13 @@ async function refreshPopupPanelData() {
     }
   }
 
-  if (statusRevision === entitlementStatusRevision &&
-      panelData?.entitlementStatus && typeof panelData.entitlementStatus === "object") {
-    applyEntitlementStatus(panelData.entitlementStatus);
+  if (statusRevision === entitlementStatusRevision && snapshot && typeof snapshot === "object") {
+    applyEntitlementStatus(snapshot);
   }
   renderToggle(currentEnabledState);
   renderAllowedSitesControls();
-  return panelData?.startupReady === true &&
-    ["paid", "trial", "expired"].includes(panelData?.entitlementStatus?.status);
-}
-
-function formatRemaining(ms) {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  const days = Math.floor(seconds / 86400);
-  const formatUnit = (value, unit, unitDisplay = "long") => {
-    try {
-      return new Intl.NumberFormat(undefined, {
-        style: "unit",
-        unit,
-        unitDisplay,
-        maximumFractionDigits: 0
-      }).format(value);
-    } catch {
-      if (unit === "day") {
-        return `${value} day${value === 1 ? "" : "s"}`;
-      }
-      if (unit === "hour") {
-        return unitDisplay === "short" ? `${value}h` : `${value} hour${value === 1 ? "" : "s"}`;
-      }
-      if (unit === "minute") {
-        return unitDisplay === "short" ? `${value}m` : `${value} minute${value === 1 ? "" : "s"}`;
-      }
-      return String(value);
-    }
-  };
-  if (days >= 2) {
-    return formatUnit(days, "day", "long");
-  }
-  const hours = Math.floor((seconds % 86400) / 3600);
-  if (days === 1) {
-    const oneDay = formatUnit(1, "day", "long");
-    return hours ? `${oneDay} ${formatUnit(hours, "hour", "short")}` : oneDay;
-  }
-  const minutes = Math.floor((seconds % 3600) / 60);
-  if (hours >= 1) {
-    const hoursPart = formatUnit(hours, "hour", "short");
-    return minutes ? `${hoursPart} ${formatUnit(minutes, "minute", "short")}` : hoursPart;
-  }
-  return formatUnit(minutes, "minute", "short");
+  return protectionVerified === true && panelData?.startupReady === true &&
+    ["paid", "trial", "expired"].includes(snapshot?.status);
 }
 
 function canonicalizeLicenseKeyInput(value) {
@@ -1125,17 +1140,13 @@ function renderEntitlementStatus(status) {
     subscriptionSubstatusEl.hidden = true;
   }
 
-  const now = Date.now();
+  updateTrialCountdown(status);
   const state = status?.status || "expired";
   if (state === "loading") {
     subscriptionStatusEl.textContent = t("subscriptionStatusLoading");
     return;
   }
   if (state === "paid") {
-    const until = Number(status?.entitledUntilMs) || 0;
-    subscriptionStatusEl.textContent = until
-      ? t("subscriptionPaidUntil", [new Date(until).toLocaleDateString()])
-      : t("subscriptionPaid");
     if (subscriptionSubstatusEl) {
       subscriptionSubstatusEl.textContent = t("subscriptionPaidManageNote");
       subscriptionSubstatusEl.hidden = false;
@@ -1144,9 +1155,6 @@ function renderEntitlementStatus(status) {
   }
 
   if (state === "trial") {
-    const trialEnd = Number(status?.trialEndMs) || 0;
-    const remaining = trialEnd ? formatRemaining(trialEnd - now) : t("uiSoon");
-    subscriptionStatusEl.textContent = t("subscriptionTrial", [remaining]);
     if (subscriptionSubstatusEl) {
       subscriptionSubstatusEl.textContent = t("subscriptionTrialAfterNote");
       subscriptionSubstatusEl.hidden = false;
@@ -1266,6 +1274,7 @@ function applyEntitlementStatus(status) {
 
   renderEntitlementStatus(entitlementStatus);
   setPaywalledUI(paywalled);
+  void refreshPopupReview?.();
   renderExpiredOverlay(entitlementStatus, { canReplaceDevice });
   renderAllowedSitesControls();
 
@@ -1411,23 +1420,31 @@ function getProtectionLevelForCurrentSite() {
 
 function renderAllowedSitesControls() {
   const hasHost = Boolean(currentHost);
-  const canChangeSite = hasHost && !paywalled;
+  const excluded = hasHost && isInternalUnfilteredHostname(currentHost);
+  const canChangeSite = hasHost && !excluded && !paywalled;
+  const unavailable = !protectionVerified && !paywalled;
   const isAllowed = currentSiteLevel === MODE_NONE;
 
   if (allowedSitesCardEl) {
     allowedSitesCardEl.classList.toggle("allowed", hasHost && isAllowed && !paywalled);
-    allowedSitesCardEl.classList.toggle("unavailable", !hasHost || paywalled);
+    allowedSitesCardEl.classList.toggle("unavailable", !hasHost || excluded || paywalled || unavailable);
   }
 
   if (dynamicHostLabelEl) {
-    dynamicHostLabelEl.textContent = currentHost || t("popupNoActiveTab");
+    dynamicHostLabelEl.textContent = currentHost || (currentTabUrl ? new URL(currentTabUrl).hostname : t("popupNoActiveTab"));
   }
 
   if (dynamicStatusEl) {
-    if (!hasHost) {
-      dynamicStatusEl.textContent = t("popupNoActiveTab");
+    if (protectionVerified === null && !paywalled) {
+      dynamicStatusEl.textContent = t("popupStatusCheckingProtection");
+    } else if (!hasHost) {
+      dynamicStatusEl.textContent = t(currentTabUrl ? "uiStatusUnavailable" : "popupNoActiveTab");
+    } else if (excluded) {
+      dynamicStatusEl.textContent = t("popupSiteExcluded");
     } else if (paywalled) {
       dynamicStatusEl.textContent = t("popupStatusTrialEndedActivate");
+    } else if (unavailable) {
+      dynamicStatusEl.textContent = t("uiStatusUnavailable");
     } else if (isAllowed) {
       dynamicStatusEl.textContent = t("popupFilteringDisabledSite");
     } else if (currentSiteLevel === MODE_COMPLETE) {
@@ -1438,8 +1455,9 @@ function renderAllowedSitesControls() {
   }
 
   if (allowDomainButton) {
-    allowDomainButton.hidden = isAllowed && canChangeSite;
-    allowDomainButton.disabled = !canChangeSite || pendingFilteringMutations !== 0;
+    allowDomainButton.hidden = excluded || (isAllowed && canChangeSite);
+    allowDomainButton.disabled = !canChangeSite || isListedPublicSuffix(currentHost) ||
+      pendingFilteringMutations !== 0;
   }
 
   if (blockDomainButton) {
@@ -1614,17 +1632,63 @@ async function commitSiteEnabled(enabled) {
   }
 }
 
+async function confirmParentProtection(parent, enable = true) {
+  const dialog = document.getElementById("siteScopeDialog");
+  document.getElementById("siteScopeQuestion").textContent = t(
+    enable ? "popupScopeQuestion" : "popupScopeAllowQuestion", [parent]
+  );
+  dialog.querySelector('button[value="enable"]').textContent = t(
+    enable ? "popupToggleEnableProtection" : "popupToggleDisableProtection"
+  );
+  dialog.returnValue = "cancel";
+  dialog.showModal();
+  return new Promise(resolve => {
+    dialog.addEventListener("close", () => resolve(dialog.returnValue === "enable"), { once: true });
+  });
+}
+
 async function setSiteMode(level) {
-  if (!currentHost) {
+  if (!currentHost || isInternalUnfilteredHostname(currentHost) ||
+      (level === MODE_NONE && isListedPublicSuffix(currentHost))) {
     return;
   }
   const hostname = currentHost;
   return runFilteringMutation(async () => {
+    const { modes, configRevision } = await getFilteringModeState();
+    let target = hostname;
+    const paused = modes.none.includes("all-urls");
+    const widestParent = sites => sites
+      .filter(site => site !== "all-urls" && hostname.endsWith("." + site))
+      .sort((a, b) => a.length - b.length)[0];
+    if (level !== MODE_NONE) {
+      // A saved parent exclusion could override this choice on resume.
+      const saved = paused ? await readGlobalPauseSnapshot() : null;
+      const parent = widestParent([...modes.none, ...(saved?.modes.none || [])]);
+      if (parent && !await confirmParentProtection(parent)) return;
+      if (saved && parent) {
+        if ((await readGlobalPauseSnapshot())?.revision !== saved.revision) return;
+        target = parent;
+      }
+    } else if (paused) {
+      // A paused allow-all rule can exclude a whole protected domain,
+      // but cannot make an exception inside that excluded domain.
+      const parent = widestParent([...modes.basic, ...modes.optimal, ...modes.complete]);
+      if (parent) {
+        if (isListedPublicSuffix(parent) || !await confirmParentProtection(parent, false)) return;
+        target = parent;
+      }
+    }
+    if (paywalled || currentHost !== hostname) return;
     const response = await chrome.runtime.sendMessage({
       what: "setFilteringMode",
-      hostname,
+      hostname: target,
+      expectedRevision: configRevision,
       level
     });
+    if (response?.error === "stale_filtering_mode_revision") {
+      await refreshPopupPanelData();
+      return;
+    }
     const normalizedAfterLevel = Number(
       response && typeof response === "object" ? response.level : response
     );
@@ -1761,8 +1825,15 @@ function updateStatusSummary() {
     return;
   }
 
-  if (paywalled) {
-    statusLabel.textContent = t("popupStatusTrialEndedActivate");
+  const checking = protectionVerified === null && !paywalled;
+  popupRootEl?.classList.toggle("checking-protection", checking);
+  if (checking) {
+    statusLabel.className = "status-text";
+    statusLabel.textContent = t("popupStatusCheckingProtection");
+    return;
+  }
+  if (paywalled || !protectionVerified) {
+    statusLabel.textContent = t(paywalled ? "popupStatusTrialEndedActivate" : "uiStatusUnavailable");
     statusLabel.className = "status-text paused";
     if (headerEl) headerEl.classList.add("paused");
     updateProtectionSummary(false);
@@ -1789,7 +1860,8 @@ function updateProtectionSummary(enabled) {
   }
 
   if (safetyStatusEl) {
-    safetyStatusEl.textContent = enabled
+    safetyStatusEl.textContent = !protectionVerified && !paywalled
+      ? t("uiStatusUnavailable") : enabled
       ? t("popupSafetyMessage")
       : t("popupStatusProtectionPaused");
   }

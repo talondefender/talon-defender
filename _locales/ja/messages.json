@@ -458,8 +458,33 @@
       }
     }
   },
+  "popupScopeCancel": {
+    "message": "キャンセル"
+  },
+  "popupScopeAllowQuestion": {
+    "message": "$DOMAIN$ とそのすべてのサブドメインの保護をオフにしますか？ 保護を再開した後も、これらのサイトは許可されたままになります。",
+    "placeholders": {
+      "domain": {
+        "content": "$1"
+      }
+    }
+  },
+  "popupScopeQuestion": {
+    "message": "「$DOMAIN$」とそのすべてのサブドメインで保護を有効にしますか？",
+    "placeholders": {
+      "domain": {
+        "content": "$1"
+      }
+    }
+  },
+  "trialUnitLocale": {
+    "message": "ja"
+  },
+  "subscriptionTrialLastMinute": {
+    "message": "無料の保護期間はあと1分以内に終了します。"
+  },
   "subscriptionTrial": {
-    "message": "無料トライアル中です。まもなく終了します（残り$REMAINING$）。",
+    "message": "無料の保護期間は残り$REMAINING$です。",
     "placeholders": {
       "remaining": {
         "content": "$1"
@@ -542,6 +567,23 @@
   },
   "optionsAllowedSitesAddButton": {
     "message": "サイトを追加"
+  },
+  "optionsAllowOnlyHost": {
+    "message": "$HOST$ のみ許可",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      }
+    }
+  },
+  "popupSiteExcluded": {
+    "message": "このサイトは常に許可されます"
+  },
+  "optionsSiteRequired": {
+    "message": "サイトのアドレスを example.com のように 1 件ずつ入力してください。"
+  },
+  "optionsAllowedSitesPaused": {
+    "message": "保護は一時停止中です。サイトを追加または削除するには、保護を再開してください。"
   },
   "optionsAllowedSitesEmpty": {
     "message": "まだサイトが追加されていません。"
@@ -695,11 +737,44 @@
     "description": "Link label for reactivating expired protection, not reinstalling the extension or recovering files."
   },
   "youtubeAdFeedbackRestoreAria": {
-    "message": "料金ページで Talon Defender を再度有効にする",
-    "description": "Accessible link label for reactivating protection on the pricing page."
+    "message": "Talon Defender を再度有効にする（プランを見る）",
+    "description": "Accessible link label for viewing plans after the trial ends."
   },
   "uiPartial": {
     "message": "一部有効"
+  },
+  "youtubeDailyReady": {
+    "message": "この YouTube 広告をスキップしますか？"
+  },
+  "youtubeDailySkip": {
+    "message": "広告を無料でスキップ"
+  },
+  "youtubeDailyUsed": {
+    "message": "本日の無料スキップは使用済みです。保護を再度有効にすると、YouTube 広告を自動でスキップできます。"
+  },
+  "youtubeDailyUpgrade": {
+    "message": "広告を無制限にスキップ"
+  },
+  "youtubeDailyClose": {
+    "message": "閉じる"
+  },
+  "youtubeReviewBack": {
+    "message": "動画に戻りました！"
+  },
+  "youtubeReviewSkipped": {
+    "message": "また広告をスキップしました！"
+  },
+  "youtubeReviewShortened": {
+    "message": "また広告を短縮しました！"
+  },
+  "youtubeReviewQuestion": {
+    "message": "星をつけて Talon Defender を応援してください。すぐに完了します。"
+  },
+  "youtubeReviewLater": {
+    "message": "後で"
+  },
+  "youtubeReviewDismiss": {
+    "message": "閉じて今後は表示しない"
   },
   "popupReviewPrompt": {
     "message": "Talon Defenderの評価をお願いします"

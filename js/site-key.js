@@ -25,6 +25,9 @@ export const registrableDomain = hostname => {
 export const isKnownPublicSuffix = hostname =>
     resolver()?.isPublicSuffix?.(hostname) === true;
 
+export const isListedPublicSuffix = hostname =>
+    resolver()?.isPublicSuffix?.(hostname, true) === true;
+
 export const normalizeAutoPromotedHostname = hostname => {
     const normalized = normalizeSiteKeyHostname(hostname);
     if ( normalized === '' ) { return ''; }

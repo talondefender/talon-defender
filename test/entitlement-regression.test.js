@@ -1,14 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import vm from 'node:vm';
 
 import {
   DEFAULT_TRIAL_PERIOD_MS,
   TRIAL_REMINDER_INITIAL_DELAY_MS,
+  TRIAL_REMINDER_FOLLOW_UP_MS,
   TRIAL_REMINDER_INTERVAL_MS,
   buildActivationTokenSyncPatch,
   computeEntitlementState,
   getTrialReminderWhen,
+  isTrialReminderOnCooldown,
   isHardDenyErrorCode,
   normalizeAndValidateLicenseKey,
   runDurableEntitlementEffects,
@@ -22,6 +25,34 @@ const readText = async relativePath => {
   const absUrl = new URL(relativePath, import.meta.url);
   return fs.readFile(absUrl, 'utf8');
 };
+
+test('the worker schedules the end of paid or grace access and reschedules after renewal', async () => {
+  const source = await readText('../js/background.js');
+  const code = source.slice(source.indexOf('async function scheduleEntitlementAlarms('),
+    source.indexOf('// A tab that opened successfully'));
+  const { accessEndMs } = await import('../js/entitlement-logic.js');
+  const now = 100000, alarms = new Map();
+  const scope = vm.createContext({
+    browser:{alarms:{
+      create:async (name, options) => alarms.set(name, options),
+      clear:async name => alarms.delete(name),
+    }},
+    Date:{now:() => now}, ENTITLEMENT_CHECK_ALARM:'check', ENTITLEMENT_EXPIRE_ALARM:'expire', accessEndMs,
+  });
+  vm.runInContext(code, scope);
+  const schedule = async fields => {
+    await scope.scheduleEntitlementAlarms(computeEntitlementState(fields, {now}));
+    assert.equal(alarms.get('check').periodInMinutes, 60);
+    return alarms.get('expire')?.when;
+  };
+  assert.equal(await schedule({entitledUntilMs:now + 10000}), now + 10000);
+  assert.equal(await schedule({entitledUntilMs:now + 20000, graceUntilMs:now + 30000}), now + 30000);
+  assert.equal(await schedule({entitledUntilMs:now + 40000, graceUntilMs:now + 30000}), now + 40000);
+  assert.equal(await schedule({entitledUntilMs:now - 10, graceUntilMs:now + 10000}), now + 10000);
+  assert.equal(await schedule({entitledUntilMs:now - 10, trialEndMs:now + 5000}), now + 7000);
+  assert.equal(await schedule({graceUntilMs:now + 8000}), undefined);
+  assert.equal(await schedule({entitledUntilMs:now + 8000, lastErrorCode:'REVOKED'}), undefined);
+});
 
 test('trial transitions to expired when trial window elapses', () => {
   const now = Date.UTC(2026, 2, 4, 16, 0, 0, 0);
@@ -70,7 +101,7 @@ test('hard deny code classifier includes MAX_DEVICES and REVOKED', () => {
   assert.equal(isHardDenyErrorCode('TEMP_UNAVAILABLE'), false);
 });
 
-test('trial-expired reminder timing uses 2-minute initial delay and 7-day cooldown', () => {
+test('trial-expired reminders keep the two-minute initial delay and move legacy profiles to 30 days', () => {
   const now = Date.UTC(2026, 2, 4, 16, 0, 0, 0);
 
   const firstWhen = getTrialReminderWhen({
@@ -79,6 +110,7 @@ test('trial-expired reminder timing uses 2-minute initial delay and 7-day cooldo
     lastShownMs: 0,
   });
   assert.equal(firstWhen, now + TRIAL_REMINDER_INITIAL_DELAY_MS);
+  assert.equal(firstWhen, now + 120000);
 
   const shownAt = now - (60 * 60 * 1000); // one hour ago
   const cooldownWhen = getTrialReminderWhen({
@@ -87,6 +119,7 @@ test('trial-expired reminder timing uses 2-minute initial delay and 7-day cooldo
     lastShownMs: shownAt,
   });
   assert.equal(cooldownWhen, shownAt + TRIAL_REMINDER_INTERVAL_MS);
+  assert.equal(cooldownWhen, shownAt + 30 * 86400000);
 
   const nonExpired = getTrialReminderWhen({
     status: { status: 'trial' },
@@ -94,6 +127,24 @@ test('trial-expired reminder timing uses 2-minute initial delay and 7-day cooldo
     lastShownMs: 0,
   });
   assert.equal(nonExpired, null);
+});
+
+test('trial-expired reminder scheduling and alarm delivery agree on one follow-up then 30 days', () => {
+  const day = 86400000;
+  const lastShownMs = Date.UTC(2026, 11, 1);
+  assert.equal(TRIAL_REMINDER_FOLLOW_UP_MS, 7 * day);
+  assert.equal(DEFAULT_TRIAL_PERIOD_MS, 7 * day);
+  for (const [followUpPending, days] of [[true,7],[false,30],[undefined,30]]) {
+    const timing = {lastShownMs, followUpPending};
+    const due = lastShownMs + days * day;
+    assert.equal(getTrialReminderWhen({...timing, status:{status:'expired'}, now:lastShownMs}), due);
+    assert.equal(isTrialReminderOnCooldown({...timing, now:due - 1}), true);
+    assert.equal(isTrialReminderOnCooldown({...timing, now:due}), false);
+    assert.equal(getTrialReminderWhen({...timing, status:{status:'expired'}, now:due + day}), due + day + 120000);
+    for (const status of ['trial','paid']) {
+      assert.equal(getTrialReminderWhen({...timing, status:{status}, now:due}), null);
+    }
+  }
 });
 
 test('trial-expired reminder recovers from stale/invalid lastShown values', () => {
@@ -113,6 +164,115 @@ test('trial-expired reminder recovers from stale/invalid lastShown values', () =
     lastShownMs: shownInFuture,
   });
   assert.equal(whenWithFutureShown, shownInFuture + TRIAL_REMINDER_INTERVAL_MS);
+});
+
+// Exercise the worker's actual scheduling and delivery code across restarts.
+// Only the browser clock, storage, tabs and entitlement are simulated.
+async function reminderHarness() {
+  const source = await readText('../js/background.js');
+  const constants = source.split(/\r?\n/).filter(line => line.startsWith('const TRIAL_EXPIRED_REMINDER_'));
+  const code = source.slice(source.indexOf('async function scheduleEntitlementAlarms('),
+    source.indexOf('function enqueueEntitlementAction('));
+  const state = { now:Date.UTC(2026, 0, 1), opened:0, status:{status:'expired'}, local:{}, session:{} };
+  const area = key => ({
+    get:async () => ({...state[key]}),
+    set:async values => {
+      if (state[key + 'Failed']) throw Error('simulated storage failure');
+      Object.assign(state[key], values);
+    },
+    remove:async name => { delete state[key][name]; },
+  });
+  const browser = {
+    storage:{local:area('local'), session:area('session')},
+    alarms:{
+      get:async () => state.alarm,
+      create:async (_, {when}) => { state.alarm = {scheduledTime:when}; },
+      clear:async () => { state.alarm = undefined; },
+    },
+  };
+  const enforce = async () => { await state.schedule(state.status); return state.status; };
+  state.restart = () => {
+    const scope = vm.createContext({
+      browser, Date:{now:() => state.now}, ubolErr:() => {},
+      getTrialReminderWhen:options => getTrialReminderWhen({...options, now:state.now}),
+      isTrialReminderOnCooldown:options => isTrialReminderOnCooldown({...options, now:state.now}),
+      shouldEnablePaywallForStatus,
+      shouldRecordTrialReminderShown, buildTrialExpiredReminderURL:() => '',
+      enforceEntitlement:enforce, enforceEntitlementNow:enforce,
+      readSessionStrict:async key => state.session[key],
+      writeSessionStrict:async (key, value) => browser.storage.session.set({[key]:value}),
+      gotoURL:async () => {
+        if (state.openFailed) throw Error('tab unavailable');
+        state.opened++;
+      },
+    });
+    vm.runInContext(constants.join('\n') + '\n' + code, scope);
+    state.schedule = scope.scheduleTrialExpiredReminderAlarm;
+    state.show = scope.maybeShowTrialExpiredReminder;
+  };
+  state.restart();
+  return state;
+}
+
+test('worker wakes and status refreshes keep the existing first or overdue reminder deadline', async () => {
+  const h = await reminderHarness();
+  for (const last of [0, h.now - 35 * 86400000]) {
+    h.local.trialExpiredReminderLastShownMs = last;
+    await h.schedule(h.status);
+    const due = h.now + TRIAL_REMINDER_INITIAL_DELAY_MS;
+    assert.equal(h.alarm.scheduledTime, due);
+    for (const delay of [40000, 50000]) {
+      h.now += delay;
+      h.restart();
+      await h.schedule(h.status);
+      assert.equal(h.alarm.scheduledTime, due);
+    }
+    await h.schedule({status:'paid'});
+    assert.equal(h.alarm, undefined);
+  }
+});
+
+test('a failed reminder save preserves both cooldown phases through worker restart and recovery', async () => {
+  const h = await reminderHarness();
+  const day = 86400000;
+  h.openFailed = true;
+  await h.show();
+  assert.equal(h.opened, 0);
+  assert.equal(h.alarm.scheduledTime, h.now + TRIAL_REMINDER_INITIAL_DELAY_MS);
+  h.openFailed = false;
+  for (const [n, days] of [[1, 7], [2, 30], [3, 30]]) {
+    h.now = h.alarm.scheduledTime;
+    const shown = h.now;
+    h.localFailed = true;
+    await h.show();
+    assert.equal(h.opened, n);
+    assert.equal(h.alarm.scheduledTime, shown + days * day);
+    h.now += TRIAL_REMINDER_INITIAL_DELAY_MS;
+    h.restart();
+    await h.show();
+    assert.equal(h.opened, n);
+    h.localFailed = false;
+    await h.schedule(h.status);
+    assert.equal(h.local.trialExpiredReminderLastShownMs, shown);
+    assert.equal(h.local.trialExpiredReminderFollowUpPending, n === 1);
+    assert.deepEqual(h.session, {});
+    h.restart();
+    await h.schedule(h.status);
+    assert.equal(h.alarm.scheduledTime, shown + days * day);
+  }
+});
+
+test('a running worker remembers the open when both reminder storage writes fail', async () => {
+  const h = await reminderHarness();
+  h.localFailed = h.sessionFailed = true;
+  await h.show();
+  const shown = h.now;
+  h.now += TRIAL_REMINDER_INITIAL_DELAY_MS;
+  await h.show();
+  assert.equal(h.opened, 1);
+  h.localFailed = h.sessionFailed = false;
+  await h.schedule(h.status);
+  assert.equal(h.local.trialExpiredReminderLastShownMs, shown);
 });
 
 test('trial-expired reminder "shown" marker is recorded only when tab open succeeds', () => {

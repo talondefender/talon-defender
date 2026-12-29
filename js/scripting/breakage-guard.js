@@ -427,6 +427,18 @@ const isShellElement = el => {
 const isLikelyPrimaryContent = el => {
     if ( el instanceof Element === false ) { return false; }
     if ( isShellElement(el) ) { return true; }
+    // A small player may have only a video and a sponsored label while the
+    // controls load. Keep the video and its ancestors available throughout.
+    if ( /(^|\.)youtube(?:-nocookie)?\.com$/i.test(self.location?.hostname || '') ) {
+        const player = document.getElementById?.('movie_player');
+        if ( player ) {
+            if ( el === player || el.contains?.(player) ) { return true; }
+            if ( player.contains?.(el) ) {
+                if ( el.matches('video.html5-main-video') ||
+                    el.querySelector?.('video.html5-main-video') ) { return true; }
+            }
+        }
+    }
     try {
         if ( el.matches('main,article,[role="main"],form') ) { return true; }
     } catch {

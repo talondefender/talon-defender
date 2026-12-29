@@ -55,6 +55,17 @@ const isDescendantHostname = (hna, hnb) => {
     return hna.charCodeAt(hna.length - hnb.length - 1) === 0x2E /* '.' */;
 };
 
+// With a paused default, the mode lookup honors an explicit exception
+// on the exact hostname inside a protected parent. Only overlaps need
+// additional rules. Other paused sites already inherit the global pause.
+const pausedSiteExceptions = ({ none, basic, optimal, complete }) => {
+    if (!none.has('all-urls') || none.size === 1) return [];
+    const protectedSites = new Set([...basic, ...optimal, ...complete]);
+    protectedSites.delete('all-urls');
+    return [...none].filter(host => host !== 'all-urls' &&
+        (protectedSites.has(host) || isDescendantHostnameOfIter(host, protectedSites))).sort();
+};
+
 /**
  * Returns whether a hostname is part of a collection, or is descendant of an
  * item in the collection.
@@ -108,8 +119,12 @@ const subtractHostnameIters = (itera, iterb) => {
 
 /******************************************************************************/
 
-export const matchFromHostname = hn =>
-    hn === '*' || hn === 'all-urls' ? '<all_urls>' : `*://*.${hn}/*`;
+export const matchFromHostname = hn => {
+    if (hn === '*' || hn === 'all-urls') return '<all_urls>';
+    // IPv6 literals have no subdomains. Chrome parses a wildcard before
+    // the opening bracket as an invalid authority and rejects the batch.
+    return hn.startsWith('[') ? `*://${hn}/*` : `*://*.${hn}/*`;
+};
 
 export const matchesFromHostnames = hostnames => {
     const out = [];
@@ -423,6 +438,7 @@ export {
     toBroaderHostname,
     isDescendantHostname,
     isDescendantHostnameOfIter,
+    pausedSiteExceptions,
     intersectHostnameIters,
     subtractHostnameIters,
     hasBroadHostPermissions,

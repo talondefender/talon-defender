@@ -458,6 +458,31 @@
       }
     }
   },
+  "popupScopeCancel": {
+    "message": "Annulla"
+  },
+  "popupScopeAllowQuestion": {
+    "message": "Disattivare la protezione per $DOMAIN$ e tutti i suoi sottodomini? Rimarranno consentiti quando la protezione verrà riattivata.",
+    "placeholders": {
+      "domain": {
+        "content": "$1"
+      }
+    }
+  },
+  "popupScopeQuestion": {
+    "message": "Attivare la protezione per $DOMAIN$ e tutti i suoi sottodomini?",
+    "placeholders": {
+      "domain": {
+        "content": "$1"
+      }
+    }
+  },
+  "trialUnitLocale": {
+    "message": "it"
+  },
+  "subscriptionTrialLastMinute": {
+    "message": "La protezione gratuita termina tra meno di un minuto."
+  },
   "subscriptionTrial": {
     "message": "La protezione gratuita termina tra $REMAINING$.",
     "placeholders": {
@@ -542,6 +567,23 @@
   },
   "optionsAllowedSitesAddButton": {
     "message": "Aggiungi sito"
+  },
+  "optionsAllowOnlyHost": {
+    "message": "Consenti solo $HOST$",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      }
+    }
+  },
+  "popupSiteExcluded": {
+    "message": "Questo sito è sempre consentito"
+  },
+  "optionsSiteRequired": {
+    "message": "Inserisci un solo indirizzo web alla volta, ad esempio example.com."
+  },
+  "optionsAllowedSitesPaused": {
+    "message": "La protezione è in pausa. Riattivala per aggiungere o rimuovere siti."
   },
   "optionsAllowedSitesEmpty": {
     "message": "Nessun sito aggiunto."
@@ -695,11 +737,44 @@
     "description": "Link label for reactivating expired protection, not reinstalling the extension or recovering files."
   },
   "youtubeAdFeedbackRestoreAria": {
-    "message": "Riattiva Talon Defender nella pagina dei prezzi",
-    "description": "Accessible link label for reactivating protection on the pricing page."
+    "message": "Riattiva Talon Defender (vedi i piani)",
+    "description": "Accessible link label for viewing plans after the trial ends."
   },
   "uiPartial": {
     "message": "Parzialmente attivo"
+  },
+  "youtubeDailyReady": {
+    "message": "Vuoi saltare questo annuncio su YouTube?"
+  },
+  "youtubeDailySkip": {
+    "message": "Salta l’annuncio gratis"
+  },
+  "youtubeDailyUsed": {
+    "message": "Oggi hai già saltato un annuncio gratis. Riattiva la protezione per saltare automaticamente gli annunci su YouTube."
+  },
+  "youtubeDailyUpgrade": {
+    "message": "Salta gli annunci senza limiti"
+  },
+  "youtubeDailyClose": {
+    "message": "Chiudi"
+  },
+  "youtubeReviewBack": {
+    "message": "Torniamo al tuo video!"
+  },
+  "youtubeReviewSkipped": {
+    "message": "Un altro annuncio saltato!"
+  },
+  "youtubeReviewShortened": {
+    "message": "Un altro annuncio abbreviato!"
+  },
+  "youtubeReviewQuestion": {
+    "message": "Sostieni Talon Defender con una rapida valutazione."
+  },
+  "youtubeReviewLater": {
+    "message": "Magari più tardi"
+  },
+  "youtubeReviewDismiss": {
+    "message": "Chiudi e non chiedere più"
   },
   "popupReviewPrompt": {
     "message": "Valuta Talon Defender, per favore"

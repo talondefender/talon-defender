@@ -55,7 +55,10 @@ export async function registerPreventPopup(context) {
         id: 'prevent-popup',
         js,
         matches: matchesFromHostnames(matches),
-        excludeMatches: matchesFromHostnames(excludeMatches),
+        excludeMatches: [
+            ...matchesFromHostnames(excludeMatches),
+            ...(context.pausedSites || []).map(host => `*://${host}/*`),
+        ],
         runAt: 'document_start',
     };
     const registered = context.before.get(directive.id);

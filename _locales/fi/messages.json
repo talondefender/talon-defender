@@ -458,8 +458,33 @@
       }
     }
   },
+  "popupScopeCancel": {
+    "message": "Peruuta"
+  },
+  "popupScopeAllowQuestion": {
+    "message": "Poistetaanko suojaus käytöstä verkkotunnuksessa $DOMAIN$ ja kaikissa sen aliverkkotunnuksissa? Ne pysyvät sallittuina, kun suojausta jatketaan.",
+    "placeholders": {
+      "domain": {
+        "content": "$1"
+      }
+    }
+  },
+  "popupScopeQuestion": {
+    "message": "Otetaanko suojaus käyttöön verkkotunnukselle $DOMAIN$ ja kaikille sen aliverkkotunnuksille?",
+    "placeholders": {
+      "domain": {
+        "content": "$1"
+      }
+    }
+  },
+  "trialUnitLocale": {
+    "message": "fi"
+  },
+  "subscriptionTrialLastMinute": {
+    "message": "Ilmaista suojausaikaa on jäljellä alle minuutti."
+  },
   "subscriptionTrial": {
-    "message": "Ilmainen kokeilu on käynnissä. Päättyy $REMAINING$.",
+    "message": "Ilmaista suojausaikaa on jäljellä $REMAINING$.",
     "placeholders": {
       "remaining": {
         "content": "$1"
@@ -542,6 +567,23 @@
   },
   "optionsAllowedSitesAddButton": {
     "message": "Lisää sivusto"
+  },
+  "optionsAllowOnlyHost": {
+    "message": "Salli vain $HOST$",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      }
+    }
+  },
+  "popupSiteExcluded": {
+    "message": "Tämä sivusto on aina sallittu"
+  },
+  "optionsSiteRequired": {
+    "message": "Anna yksi sivuston osoite kerrallaan, esimerkiksi example.com."
+  },
+  "optionsAllowedSitesPaused": {
+    "message": "Suojaus on keskeytetty. Jatka suojausta, jotta voit lisätä tai poistaa sivustoja."
   },
   "optionsAllowedSitesEmpty": {
     "message": "Sivustoja ei ole vielä lisätty."
@@ -695,11 +737,44 @@
     "description": "Link label for reactivating expired protection, not reinstalling the extension or recovering files."
   },
   "youtubeAdFeedbackRestoreAria": {
-    "message": "Ota Talon Defender uudelleen käyttöön hinnastosivulla",
-    "description": "Accessible link label for reactivating protection on the pricing page."
+    "message": "Ota Talon Defender taas käyttöön (katso tilausvaihtoehdot)",
+    "description": "Accessible link label for viewing plans after the trial ends."
   },
   "uiPartial": {
     "message": "Osittain käytössä"
+  },
+  "youtubeDailyReady": {
+    "message": "Haluatko ohittaa tämän YouTube-mainoksen?"
+  },
+  "youtubeDailySkip": {
+    "message": "Ohita mainos ilmaiseksi"
+  },
+  "youtubeDailyUsed": {
+    "message": "Olet jo ohittanut tänään yhden mainoksen ilmaiseksi. Ota suojaus uudelleen käyttöön, niin YouTube-mainokset ohitetaan automaattisesti."
+  },
+  "youtubeDailyUpgrade": {
+    "message": "Ohita mainoksia rajatta"
+  },
+  "youtubeDailyClose": {
+    "message": "Sulje"
+  },
+  "youtubeReviewBack": {
+    "message": "Takaisin videoosi!"
+  },
+  "youtubeReviewSkipped": {
+    "message": "Taas yksi mainos ohitettu!"
+  },
+  "youtubeReviewShortened": {
+    "message": "Taas yksi mainos lyhennetty!"
+  },
+  "youtubeReviewQuestion": {
+    "message": "Tue Talon Defenderiä antamalla arvosana. Se vie vain hetken."
+  },
+  "youtubeReviewLater": {
+    "message": "Ehkä myöhemmin"
+  },
+  "youtubeReviewDismiss": {
+    "message": "Sulje äläkä kysy uudelleen"
   },
   "popupReviewPrompt": {
     "message": "Arvioithan Talon Defenderin"

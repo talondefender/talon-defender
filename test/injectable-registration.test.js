@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import vm from 'node:vm';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -959,6 +960,29 @@ test('document helper byte changes mark matching open tabs for reload', () => {
   assert.equal(shouldReloadForFrameUrls(['https://example.com/'], hint), false);
   assert.equal(shouldReloadForFrameUrls(['https://example.org/'], hint), false);
   assert.equal(diffReloadSensitiveRegistrationStates(after, after), null);
+});
+
+test('worker validates the generated inventory independently of browser collation', async () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const worker = await fs.readFile(path.join(root, 'js/background.js'), 'utf8');
+  const start = worker.indexOf('const normalizeReloadSensitiveArtifactManifest =');
+  const end = worker.indexOf('const getReloadSensitiveArtifactManifest =', start);
+  assert.ok(start >= 0 && end > start);
+  const manifest = await fs.readFile(path.join(root, RELOAD_SENSITIVE_ARTIFACT_MANIFEST_PATH), 'utf8');
+  const context = vm.createContext({manifest, RELOAD_SENSITIVE_ARTIFACT_MANIFEST_VERSION,
+    RELOAD_SENSITIVE_ARTIFACT_MANIFEST_FINGERPRINT,
+    hashRuntimeStateText: text => createHash('sha256').update(text).digest('hex')});
+  vm.runInContext(`
+    const compare = new Intl.Collator('cs-CZ').compare;
+    String.prototype.localeCompare = function(other) { return compare(this, other); };
+    ${worker.slice(start,end)}
+    const input = JSON.parse(manifest);
+  `, context);
+  assert.ok(await vm.runInContext('normalizeReloadSensitiveArtifactManifest(input)', context));
+  assert.equal(await vm.runInContext(`
+    input.resources[Object.keys(input.resources)[0]] = '0'.repeat(64);
+    normalizeReloadSensitiveArtifactManifest(input)
+  `, context), null);
 });
 
 test('reload-sensitive artifact inventory exactly hashes scriptlets and document helpers', async () => {

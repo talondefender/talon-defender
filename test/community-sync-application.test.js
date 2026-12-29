@@ -3127,6 +3127,27 @@ test('setAllowAllRules reports snapshot failures with the base rule ID and perfo
   assert.equal(storageData.allowAllRulesDiagnosticsV1, undefined);
 });
 
+test('a paused site rule rolls back with its parent and clears only its own IDs on resume', { concurrency:false }, async () => {
+  resetEnvironment();
+  const unrelated = {
+    id:8000002, priority:2000000, action:{type:'allowAllRequests'},
+    condition:{resourceTypes:['main_frame'],requestDomains:['other.example']},
+  };
+  dnrState.dynamicRules.push(unrelated);
+  const apply = (parents, children) =>
+    compatDnr.setAllowAllRules(8000000, [], parents, true, 2000000, children);
+  await apply(['example.org'], ['shop.example.org']);
+  const before = structuredClone(dnrState.dynamicRules);
+  assert.equal(before.length, 6);
+  assert.equal(await apply(['example.org'], ['shop.example.org']), false);
+  dnrState.sessionUpdateOutcomes.push(new Error('simulated session failure'));
+  await assert.rejects(apply(['example.org','example.net'], ['shop.example.org','shop.example.net']),
+    /rolled back/);
+  assert.deepEqual(dnrState.dynamicRules, before);
+  await compatDnr.setAllowAllRules(8000000, [], [], false, 2000000, []);
+  assert.deepEqual(dnrState.dynamicRules, [unrelated]);
+});
+
 test('setAllowAllRules repairs missing session companion rules and records the repair', { concurrency: false }, async () => {
   resetEnvironment();
 

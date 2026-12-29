@@ -116,13 +116,17 @@
     <section class="card">
       <h2 data-i18n="optionsAllowedSitesTitle">_</h2>
       <p class="card-subtitle" data-i18n="optionsAllowedSitesSubtitle">_</p>
+      <p id="allowlistPaused" class="card-subtitle small" role="status" hidden
+        data-i18n="optionsAllowedSitesPaused">_</p>
       <form id="allowlistForm" class="allowlist-form">
         <label for="allowlistInput" class="sr-only" data-i18n="optionsAllowedSitesTitle">_</label>
         <input id="allowlistInput" type="text" class="allowlist-input" placeholder="example.com"
-          data-i18n-aria-label="optionsAllowedSitesTitle" autocomplete="off" />
+          data-i18n-aria-label="optionsAllowedSitesTitle" aria-describedby="allowlistPreview" autocomplete="off" disabled />
         <button id="allowlistAdd" class="primary-button small" type="submit"
-          data-i18n="optionsAllowedSitesAddButton">_</button>
+          data-i18n="optionsAllowedSitesAddButton" disabled>_</button>
       </form>
+      <output id="allowlistPreview" class="card-subtitle small" for="allowlistInput" dir="ltr" style="overflow-wrap: anywhere" hidden></output>
+      <button id="allowlistConfirm" class="secondary-button small" type="button" style="overflow-wrap: anywhere" hidden disabled></button>
       <div id="allowlistEmpty" class="empty-state" hidden data-i18n="optionsAllowedSitesEmpty">_</div>
       <ul id="allowlistList" class="allowlist-list"></ul>
     </section>

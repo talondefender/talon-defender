@@ -39,6 +39,7 @@ import {
 } from './config.js';
 
 import { adminReadEx } from './admin.js';
+import { isListedPublicSuffix } from './site-key.js';
 import { filteringModesToDNR } from './ruleset-manager.js';
 
 const FILTERING_MODE_DETAILS_KEY = 'filteringModeDetails';
@@ -144,15 +145,22 @@ const serializeModeDetails = (details, revision = filteringModeRevision) => {
     };
 };
 
+const modeHostname = hn => {
+    if (hn.endsWith('..')) { return ''; }
+    const site = hn.replace(/\.$/, '');
+    return site === 'all-urls' && hn !== site ? '' : site;
+};
+
 const unserializeModeDetails = details => {
     const fallback = defaultFilteringModes;
+    const hosts = entries => new Set(Array.from(entries, modeHostname).filter(Boolean));
     return {
-        none: new Set(details?.none ?? fallback.none),
-        basic: new Set(details?.basic ?? details?.network ?? fallback.basic),
-        optimal: new Set(
+        none: hosts(details?.none ?? fallback.none),
+        basic: hosts(details?.basic ?? details?.network ?? fallback.basic),
+        optimal: hosts(
             details?.optimal ?? details?.extendedSpecific ?? fallback.optimal
         ),
-        complete: new Set(
+        complete: hosts(
             details?.complete ?? details?.extendedGeneric ?? fallback.complete
         ),
     };
@@ -293,6 +301,7 @@ export const applyManagedFilteringModes = (
 /******************************************************************************/
 
 function lookupFilteringMode(filteringModes, hostname) {
+    hostname = modeHostname(hostname);
     const { none, basic, optimal, complete } = filteringModes;
     if ( hostname === 'all-urls' ) {
         if ( filteringModes.none.has('all-urls') ) { return MODE_NONE; }
@@ -442,27 +451,23 @@ export const applyEffectiveModeDeltaToUser = (
     beforeEffectiveModes,
     afterEffectiveModes,
 ) => {
-    const hostnames = new Set([ 'all-urls' ]);
-    for ( const details of [ beforeEffectiveModes, afterEffectiveModes ] ) {
-        for ( const modeSet of [
-            details.none,
-            details.basic,
-            details.optimal,
-            details.complete,
-        ] ) {
-            for ( const hostname of modeSet ) { hostnames.add(hostname); }
+    // A bulk edit describes explicit entries. During global pause every site
+    // is effectively off, including exceptions that must be restored later.
+    // Apply only changed entries so unchanged managed settings stay separate.
+    const keys = [ 'none', 'basic', 'optimal', 'complete' ];
+    for ( const key of keys ) {
+        const before = beforeEffectiveModes[key];
+        const after = afterEffectiveModes[key];
+        for ( const hostname of before ) {
+            if ( !after.has(hostname) ) { userModes[key].delete(hostname); }
         }
-    }
-    const orderedHostnames = Array.from(hostnames).sort((a, b) => {
-        if ( a === 'all-urls' ) { return -1; }
-        if ( b === 'all-urls' ) { return 1; }
-        return a.split('.').length - b.split('.').length || a.localeCompare(b);
-    });
-    for ( const hostname of orderedHostnames ) {
-        const beforeLevel = lookupFilteringMode(beforeEffectiveModes, hostname);
-        const afterLevel = lookupFilteringMode(afterEffectiveModes, hostname);
-        if ( beforeLevel === afterLevel ) { continue; }
-        applyFilteringMode(userModes, hostname, afterLevel);
+        for ( const hostname of after ) {
+            if ( before.has(hostname) ) { continue; }
+            for ( const other of keys ) {
+                if ( other !== key ) { userModes[other].delete(hostname); }
+            }
+            userModes[key].add(hostname);
+        }
     }
 };
 
@@ -627,6 +632,14 @@ export async function getFilteringModeDetails(serializable = false) {
     return serializable ? serializeModeDetails(out) : out;
 }
 
+// A legacy exclusion can still be removed or restored after a global pause.
+// A new site choice must never cover an entire public suffix.
+function rejectPublicSuffix() {
+    const error = new Error('A site hostname is required');
+    error.code = 'invalid_site_suffix';
+    throw error;
+}
+
 export function setFilteringModeDetails(details, expectedRevision) {
     const desiredEffectiveModes = cloneModeDetails(details);
     if (
@@ -651,6 +664,18 @@ export function setFilteringModeDetails(details, expectedRevision) {
         if ( modeDetailsEqual(beforeEffectiveModes, desiredEffectiveModes) ) {
             return beforeEffectiveModes;
         }
+        const additions = [...desiredEffectiveModes.none].filter(hn =>
+            hn !== 'all-urls' && !beforeEffectiveModes.none.has(hn) && isListedPublicSuffix(hn));
+        if ( additions.length ) {
+            if ( !beforeEffectiveModes.none.has('all-urls') ) rejectPublicSuffix();
+            const saved = await strictStorageRead('local', 'globalPauseFilteringModesSnapshot');
+            const previous = saved?.modes?.none ?? saved?.none;
+            const legacy = new Set(Array.isArray(previous)
+                ? previous.filter(hn => typeof hn === 'string').map(modeHostname) : []);
+            if ( additions.some(hn => !legacy.has(hn)) ) {
+                rejectPublicSuffix();
+            }
+        }
         const beforeUserModes = readFilteringModeDetails.userCache ||
             unserializeModeDetails(defaultFilteringModes);
         const afterUserModes = cloneModeDetails(beforeUserModes);
@@ -673,15 +698,52 @@ export async function getFilteringMode(hostname) {
     return lookupFilteringMode(filteringModes, hostname);
 }
 
-export function setFilteringMode(hostname, afterLevel) {
+export function setFilteringMode(hostname, afterLevel, expectedRevision) {
+    hostname = modeHostname(hostname);
     return enqueueFilteringModeOperation(async () => {
         const beforeEffectiveModes = await readFilteringModeDetails();
+        if ( expectedRevision !== undefined && expectedRevision !== filteringModeRevision ) {
+            const error = new Error('filtering mode changed during site selection');
+            error.code = 'stale_filtering_mode_revision';
+            throw error;
+        }
         const beforeLevel = lookupFilteringMode(beforeEffectiveModes, hostname);
         if ( beforeLevel === afterLevel ) { return beforeLevel; }
+        if ( !hostname || (afterLevel === MODE_NONE && hostname !== 'all-urls' && isListedPublicSuffix(hostname)) ) {
+            rejectPublicSuffix();
+        }
         const beforeUserModes = readFilteringModeDetails.userCache ||
             unserializeModeDetails(defaultFilteringModes);
         const afterUserModes = cloneModeDetails(beforeUserModes);
-        applyFilteringMode(afterUserModes, hostname, afterLevel);
+        const pausedSiteChoice = expectedRevision !== undefined &&
+            hostname !== 'all-urls' && beforeUserModes.none.has('all-urls');
+        if ( pausedSiteChoice && afterLevel !== MODE_NONE && beforeLevel === MODE_NONE ) {
+            // Resume merges explicit changes by hostname. Keep both choices
+            // when a parent and a child are enabled during the same pause.
+            // Otherwise a saved child exception can silently reappear.
+            const target = afterLevel === MODE_BASIC ? afterUserModes.basic :
+                afterLevel === MODE_OPTIMAL ? afterUserModes.optimal :
+                afterLevel === MODE_COMPLETE ? afterUserModes.complete : undefined;
+            if ( !target ) { return beforeLevel; }
+            for ( const hosts of Object.values(afterUserModes) ) hosts.delete(hostname);
+            target.add(hostname);
+        } else if ( pausedSiteChoice && afterLevel === MODE_NONE ) {
+            // A popup choice during global pause must survive the resume
+            // merge, even though the requested level equals the default.
+            // Only an explicitly selected parent can remove its protection.
+            for ( const enabled of [afterUserModes.basic, afterUserModes.optimal, afterUserModes.complete] ) {
+                if ( isDescendantHostnameOfIter(hostname, enabled) ) {
+                    const error = new Error('Confirm the protected parent domain first');
+                    error.code = 'site_scope_confirmation_required';
+                    throw error;
+                }
+                enabled.delete(hostname);
+                pruneDescendantHostnamesFromSet(hostname, enabled);
+            }
+            afterUserModes.none.add(hostname);
+        } else {
+            applyFilteringMode(afterUserModes, hostname, afterLevel);
+        }
         if ( modeDetailsEqual(beforeUserModes, afterUserModes) ) {
             return beforeLevel;
         }

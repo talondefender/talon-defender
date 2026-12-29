@@ -31,15 +31,21 @@ test('granular permission reconciliation preserves Complete sites covered by exa
   };
   const localData = { filteringModeDetails: clone(initialModes) };
   const sessionData = { filteringModeDetails: clone(initialModes) };
+  const updateRules = (rules, {removeRuleIds = [], addRules = []}) => [
+    ...rules.filter(rule => !removeRuleIds.includes(rule.id)),
+    ...clone(addRules),
+  ];
+  let dynamicRules = [];
+  let sessionRules = [];
   const browserStub = {
     declarativeNetRequest: {
       MAX_NUMBER_OF_DYNAMIC_RULES: 5000,
       MAX_NUMBER_OF_REGEX_RULES: 1000,
       RuleConditionKeys: {},
-      async getDynamicRules() { return []; },
-      async getSessionRules() { return []; },
-      async updateDynamicRules() {},
-      async updateSessionRules() {},
+      async getDynamicRules() { return clone(dynamicRules); },
+      async getSessionRules() { return clone(sessionRules); },
+      async updateDynamicRules(delta) { dynamicRules = updateRules(dynamicRules, delta); },
+      async updateSessionRules(delta) { sessionRules = updateRules(sessionRules, delta); },
     },
     permissions: {
       async getAll() { return { origins: [] }; },
@@ -177,6 +183,12 @@ test('granular permission reconciliation preserves Complete sites covered by exa
   const policyRemoved = applyManagedFilteringModes(userWithParentException, undefined, []);
   assert.equal(policyRemoved.optimal.has('child.parent.example'), true);
 
+  const { setFilteringMode } = await import('../js/mode-manager.js');
+  for (const hostname of ['com', 'co.uk.', 'org']) {
+    await assert.rejects(setFilteringMode(hostname, 0), {code:'invalid_site_suffix'});
+    await assert.rejects(setFilteringModeDetails({...rawUserModes, none:[hostname]}),
+      {code:'invalid_site_suffix'});
+  }
   let staleError;
   try {
     await setFilteringModeDetails(rawUserModes, 999);
@@ -190,4 +202,114 @@ test('granular permission reconciliation preserves Complete sites covered by exa
     'filteringModeDetails'
   );
   assert.equal(storedAfterConflict.filteringModeDetails.configRevision, 0);
+});
+
+test('pause and resume round-trip explicit exceptions even when both effective levels are off', async () => {
+  const { applyEffectiveModeDeltaToUser } = await import('../js/mode-manager.js');
+  const paused = { none: new Set(['all-urls']), basic: new Set(), optimal: new Set(), complete: new Set() };
+  const saved = {
+    none: new Set(['example.org', 'www.youtube.com']),
+    basic: new Set(['basic.example']), optimal: new Set(['all-urls']), complete: new Set(['full.example']),
+  };
+  const user = structuredClone(saved);
+  applyEffectiveModeDeltaToUser(user, saved, paused);
+  assert.deepEqual(user, paused);
+  applyEffectiveModeDeltaToUser(user, paused, saved);
+  assert.deepEqual(user, saved);
+  const edited = structuredClone(paused);
+  edited.optimal.add('example.org');
+  const merged = structuredClone(saved);
+  merged.none.delete('example.org');
+  merged.optimal.add('example.org');
+  const afterEdit = structuredClone(edited);
+  applyEffectiveModeDeltaToUser(afterEdit, edited, merged);
+  assert.deepEqual(afterEdit, merged);
+});
+
+test('a stale site confirmation cannot remove a newer parent exception', async () => {
+  const { setFilteringMode } = await import('../js/mode-manager.js');
+  await assert.rejects(setFilteringMode('shop.example.org', 2, 999), {code:'stale_filtering_mode_revision'});
+});
+
+test('IPv6 exceptions use exact authorities and ordinary domain patterns keep their scope', async () => {
+  const { matchesFromHostnames, hostnamesFromMatches } = await import('../js/utils.js');
+  const hosts = ['[::1]', '[2001:db8::9]', 'example.org', 'all-urls'];
+  const patterns = matchesFromHostnames(hosts);
+  assert.deepEqual(patterns, ['*://[::1]/*', '*://[2001:db8::9]/*', '*://*.example.org/*', '<all_urls>']);
+  assert.deepEqual(hostnamesFromMatches(patterns), hosts);
+});
+
+test('nested paused exceptions match the exact site and disappear on resume', async () => {
+  const { setFilteringModeDetails, getFilteringMode } = await import('../js/mode-manager.js');
+  const dnr = globalThis.chrome.declarativeNetRequest;
+  const extraRules = async () => (await dnr.getDynamicRules()).filter(r => r.id >= 8100000 && r.id < 8200000);
+  const modes = {
+    none:['all-urls','www.example.org','elsewhere.example'],
+    basic:[], optimal:['example.org'], complete:[],
+  };
+  await setFilteringModeDetails(modes);
+  const paused = await extraRules();
+  const origins = ['http://www.example.org', 'https://www.example.org'];
+  assert.deepEqual(paused.map(r => r.condition.urlFilter).sort(),
+    origins.flatMap(origin => ['|' + origin + '.^', '|' + origin + '^']));
+  for (const rule of paused) {
+    assert.equal(rule.action.type, 'allowAllRequests');
+    assert.deepEqual(rule.condition.requestDomains, ['www.example.org']);
+    assert.deepEqual(rule.condition.resourceTypes, ['main_frame']);
+  }
+  assert.equal(await getFilteringMode('www.example.org'), 0);
+  assert.equal(await getFilteringMode('example.org'), 2);
+  assert.equal(await getFilteringMode('news.www.example.org'), 2);
+  await setFilteringModeDetails({...modes, none:['www.example.org'], optimal:['all-urls']});
+  assert.deepEqual(await extraRules(), []);
+  assert.equal(await getFilteringMode('www.example.org'), 0);
+  assert.equal(await getFilteringMode('news.www.example.org'), 0);
+});
+
+test('paused protection choices survive parent selection and resume without removing other exceptions', async () => {
+  const { setFilteringModeDetails, getFilteringModeDetails, setFilteringMode, getFilteringMode } =
+    await import('../js/mode-manager.js');
+  const { mergeFilteringModeChanges } = await import('../options/ruleset-toggle-state.js');
+  const paused = { none: ['all-urls'], basic: [], optimal: [], complete: [] };
+  const saved = { none: ['shop.example.org', 'other.example.net'], basic: [], optimal: ['all-urls'], complete: [] };
+  const read = () => getFilteringModeDetails(true);
+  const select = async (host, level) => {
+    assert.equal(await setFilteringMode(host, level, (await read()).configRevision), level);
+  };
+  for (const reselect of [false, true]) {
+    await setFilteringModeDetails(paused);
+    await select('shop.example.org', 2);
+    if (reselect) await select('shop.example.org', 0);
+    await select('example.org', 2);
+    if (reselect) await select('shop.example.org', 2);
+    const current = await read();
+    const restored = mergeFilteringModeChanges(saved, paused, current);
+    assert.deepEqual(restored.none, ['other.example.net']);
+    await setFilteringModeDetails(restored, current.configRevision);
+    assert.equal(await getFilteringMode('shop.example.org'), 2);
+    assert.equal(await getFilteringMode('mail.example.org'), 2);
+    assert.equal(await getFilteringMode('other.example.net'), 0);
+  }
+});
+
+test('a paused popup choice requires the protected parent and persists the chosen domain', async () => {
+  const { setFilteringModeDetails, getFilteringModeDetails, setFilteringMode } =
+    await import('../js/mode-manager.js');
+  const read = () => getFilteringModeDetails(true);
+  for (const level of ['basic', 'optimal', 'complete']) {
+    const modes = { none: ['all-urls'], basic: [], optimal: [], complete: [] };
+    modes[level] = ['example.org', 'other.example.net'];
+    await setFilteringModeDetails(modes);
+    const before = await read();
+    await assert.rejects(setFilteringMode('shop.example.org', 0, before.configRevision),
+      {code: 'site_scope_confirmation_required'});
+    assert.deepEqual(await read(), before);
+    assert.equal(await setFilteringMode('example.org', 0, before.configRevision), 0);
+    const after = await read();
+    assert.deepEqual(new Set(after.none), new Set(['all-urls', 'example.org']));
+    assert.deepEqual(after[level], ['other.example.net']);
+    await assert.rejects(setFilteringMode('other.example.net', 0, before.configRevision),
+      {code: 'stale_filtering_mode_revision'});
+    assert.deepEqual(await read(), after);
+  }
 });

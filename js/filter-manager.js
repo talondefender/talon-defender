@@ -31,6 +31,7 @@ import {
 import {
     intersectHostnameIters,
     isIgnorableRuntimeError,
+    pausedSiteExceptions,
     matchesFromHostnames,
     subtractHostnameIters,
 } from './utils.js';
@@ -432,6 +433,8 @@ export async function registerCustomFilters(context) {
     };
     if ( excludeHostnames.length !== 0 ) {
         directive.excludeMatches = matchesFromHostnames(excludeHostnames);
+    } else if (context.pausedSites?.length) {
+        directive.excludeMatches = context.pausedSites.map(host => `*://${host}/*`);
     }
 
     if ( registered === undefined ) {
@@ -852,7 +855,7 @@ async function registerSandboxFiltersNow() {
         : [ '<all_urls>' ];
     const excludeMatches = excludeHostnames.length !== 0
         ? matchesFromHostnames(excludeHostnames)
-        : [];
+        : pausedSiteExceptions({none, basic, optimal, complete}).map(host => `*://${host}/*`);
     if ( matches.length !== 0 && result.ISOLATED.length ) {
         const directive = {
             id: 'user.isolated',

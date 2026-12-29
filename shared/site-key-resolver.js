@@ -79,13 +79,19 @@
         return matchingLength;
     };
 
-    const isPublicSuffix = hostname => {
+    const isPublicSuffix = (hostname, listedOnly = false) => {
         const normalized = normalizeHostname(hostname);
         if ( normalized === '' ) { return false; }
         if ( normalized === 'localhost' || isIpAddress(normalized) ) { return false; }
         const labels = normalized.split('.');
         if ( labels.length === 0 || hasInvalidHostnameLabel(labels) ) { return false; }
-        if ( labels.length === 1 ) { return true; }
+        if ( labels.length === 1 ) {
+            // Site exceptions can name an intranet host. Other callers still
+            // use the default suffix rule for unknown single labels.
+            if ( !listedOnly ) { return true; }
+            const rules = getPublicSuffixRuleSets();
+            return !rules || rules.exact.has(normalized) || rules.wildcard.has(normalized);
+        }
         const publicSuffixLabelCount = getPublicSuffixLabelCount(labels);
         return publicSuffixLabelCount !== 0 && publicSuffixLabelCount === labels.length;
     };

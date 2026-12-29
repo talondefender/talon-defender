@@ -1,13 +1,13 @@
 {
   "version": 1,
-  "fingerprint": "a019703efb82b21f87e3821ade088bd9479c2013e5a5e94c6496bc5bc85eb15f",
+  "fingerprint": "504b52b0604c70726409151e3e9d288b66b4dc42bd68dcc4d33aae66f7a1dbb6",
   "resources": {
     "/js/scripting/ad-reservation-selectors.js": "7d626c8ac63f84bb7ba856e6fe73f63e5b174f9ee0a68b38810ded881becfd00",
     "/js/scripting/ad-shell-styles.js": "e45a9e16e76b53b9e79ae6b7ded6703d6b6129908f70c4073fd19101c4a6da7c",
     "/js/scripting/automation.js": "49512cd8445a87682389b1878b383c9333664fa086df2a71b7853fd4b87f46b6",
-    "/js/scripting/banner-preview.js": "bbb4ba23ad22508fbaa6e8acf7afbde7d2b02d66aacd718978b05914554fce3a",
+    "/js/scripting/banner-preview.js": "10c464731b5fa5bc501ec90ef88f2f605a7a9d57574bab8de14687da0f2e3c35",
     "/js/scripting/block-hints.js": "652db3a6a48be779830519a73b1f4c06c0e77552970039768436789258a75e81",
-    "/js/scripting/breakage-guard.js": "a12991c25b0b2a12fa49b5a14341434189e3879ec7f02bc1a8579e3ba7bf28b1",
+    "/js/scripting/breakage-guard.js": "10b5d14ec33adec15b76c3b4522e7d93a0d6ba7d929fc83e27d58c99f4cd9148",
     "/js/scripting/cooperative-scheduler.js": "70af6fb24e90dce1a6046f66931b5985811a0738c38555c15c889dc581999c7f",
     "/js/scripting/css-api.js": "79179fb7010f1fcb38b79f427e9e106f5042bdc2ae8d6c8b1967446d0959be87",
     "/js/scripting/css-core-terminate.js": "1d5176737a0cfeb71deee34cfa2e8beec14b459494fef67907af0643da41807f",
@@ -506,10 +506,13 @@
     "/js/scripting/tool-overlay.js": "9ebb61d964c29ed74e4411d8f25913342a4467f57e88ec6e6516583c735ec8a6",
     "/js/scripting/toolbar-icon.js": "828fa02787b55ed9c9e73819e10faec8971ec9269595df059a6a8a7d86161a3a",
     "/js/scripting/unpicker.js": "4197f014c00a0819d5f7fc87edc9846525893789aa2c8efa3855b36b5ba00e02",
-    "/js/scripting/youtube-ad-feedback.js": "b784b6c7f41ad5283b2de3f4c2ae643a8fc6f4951c9e7afd50727e1c1ecca0b8",
-    "/js/scripting/youtube-ad-skip.js": "29613a86b62fce0a89ccdf21f3fdcd129db910ca6194f25177642f9f944305ed",
-    "/js/scripting/youtube-entitlement-observer.js": "19017e2e0b73082304d2f6e0e43d7cc6713ec60a9d8b2f170c8dc41da63669e6",
-    "/js/scripting/youtube-player-guard.js": "875822930af8a8d3d3029a56c168d6e748f201fce6e84b16b4d22eb812a60522",
+    "/js/scripting/youtube-ad-feedback.js": "62069e35f4bc7851fbb6e87dee1d6721146521f5913ba7b47111f8b4a6c0d757",
+    "/js/scripting/youtube-ad-skip.js": "2088842440fb2630006dac039ab7ceb6ae6aaa975dfd1f798dae5a88f027ac57",
+    "/js/scripting/youtube-entitlement-observer.js": "cceb0c73b83098db723c34d138e2ea6a0b4a7387bc0dd889b0a9c7157872f2e1",
+    "/js/scripting/youtube-native-skip.js": "d36ee1c492aa6404d1a23cde86f87b25d785f2498f0535e98c8e3cacfd5c15b9",
+    "/js/scripting/youtube-player-guard.js": "e9427bf3c15b9ff03bf595353d877a64bad2740d0e11f944dcff7e4750c81ffc",
+    "/js/scripting/youtube-review.js": "472cd22373bc7154cb9fcfc0a2f217f024416fb88b6004ba414b992d4ea4fec0",
+    "/js/scripting/youtube-skip-controls.js": "641530ad46cd1c30e0d65f5051afa0b6e4c5fe4659664d69b4545845bcae7803",
     "/rulesets/scripting/scriptlet/isolated/adguard-mobile.js": "ac79e8102943ef3d69967f5a4668b3e8f1c3a3e90bb1591cb1b1a7bfd4320d46",
     "/rulesets/scripting/scriptlet/isolated/annoyances-cookies.js": "2cc659aa72f31c4735def35ea0fb737e3c1651528a82dfad7efad8e23920f192",
     "/rulesets/scripting/scriptlet/isolated/annoyances-notifications.js": "866c87f966ada6df7cec7585c6122c4617cd1cb28cfb7540729b369f3f7e1714",
@@ -578,6 +581,6 @@
     "/rulesets/scripting/scriptlet/main/ukr-0.js": "85d72c3d341b3f5cdd0e01340be90f11deded3f84bb84b907e348b90a190a99a",
     "/rulesets/scripting/scriptlet/main/vie-1.js": "53eed9b4114ab9792885ecb67e8164280735e153b644db80a627614973791d0a",
     "/shared/public-suffix-data.js": "3a06a46560cacfc504b7d2fb5b8d833293373fca76d450ee11cc0c533c33c7e4",
-    "/shared/site-key-resolver.js": "74bfeb3eec954d3acb9faec35f45417251c62b2901689a73818966d64c3676ed"
+    "/shared/site-key-resolver.js": "c1dcf149289b8a966b52cb572d48f737fdb676e77131fd0823da5a965630122e"
   }
 }

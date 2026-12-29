@@ -458,8 +458,33 @@
       }
     }
   },
+  "popupScopeCancel": {
+    "message": "Abbrechen"
+  },
+  "popupScopeAllowQuestion": {
+    "message": "Schutz für $DOMAIN$ und alle Subdomains deaktivieren? Sie bleiben auch dann zugelassen, wenn der Schutz wieder aktiviert wird.",
+    "placeholders": {
+      "domain": {
+        "content": "$1"
+      }
+    }
+  },
+  "popupScopeQuestion": {
+    "message": "Schutz für $DOMAIN$ und alle zugehörigen Subdomains aktivieren?",
+    "placeholders": {
+      "domain": {
+        "content": "$1"
+      }
+    }
+  },
+  "trialUnitLocale": {
+    "message": "de"
+  },
+  "subscriptionTrialLastMinute": {
+    "message": "Der kostenlose Schutz endet in weniger als einer Minute."
+  },
   "subscriptionTrial": {
-    "message": "Kostenlose Testphase aktiv – endet $REMAINING$.",
+    "message": "Noch $REMAINING$ kostenlos geschützt.",
     "placeholders": {
       "remaining": {
         "content": "$1"
@@ -542,6 +567,23 @@
   },
   "optionsAllowedSitesAddButton": {
     "message": "Website hinzufügen"
+  },
+  "optionsAllowOnlyHost": {
+    "message": "Nur $HOST$ zulassen",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      }
+    }
+  },
+  "popupSiteExcluded": {
+    "message": "Diese Website ist immer zugelassen"
+  },
+  "optionsSiteRequired": {
+    "message": "Gib jeweils nur eine Website-Adresse ein, z. B. example.com."
+  },
+  "optionsAllowedSitesPaused": {
+    "message": "Der Schutz ist pausiert. Aktivieren Sie ihn wieder, um Websites hinzuzufügen oder zu entfernen."
   },
   "optionsAllowedSitesEmpty": {
     "message": "Noch keine Websites hinzugefügt."
@@ -695,11 +737,44 @@
     "description": "Link label for reactivating expired protection, not reinstalling the extension or recovering files."
   },
   "youtubeAdFeedbackRestoreAria": {
-    "message": "Talon Defender auf der Preisseite reaktivieren",
-    "description": "Accessible link label for reactivating protection on the pricing page."
+    "message": "Talon Defender reaktivieren (Tarife ansehen)",
+    "description": "Accessible link label for viewing plans after the trial ends."
   },
   "uiPartial": {
     "message": "Teilweise aktiv"
+  },
+  "youtubeDailyReady": {
+    "message": "Möchtest du diese YouTube-Anzeige überspringen?"
+  },
+  "youtubeDailySkip": {
+    "message": "Anzeige kostenlos überspringen"
+  },
+  "youtubeDailyUsed": {
+    "message": "Du hast heute schon eine Anzeige kostenlos übersprungen. Aktiviere deinen Schutz wieder, um YouTube-Werbung automatisch zu überspringen."
+  },
+  "youtubeDailyUpgrade": {
+    "message": "Unbegrenzt Anzeigen überspringen"
+  },
+  "youtubeDailyClose": {
+    "message": "Schließen"
+  },
+  "youtubeReviewBack": {
+    "message": "Zurück zu deinem Video!"
+  },
+  "youtubeReviewSkipped": {
+    "message": "Noch eine Anzeige übersprungen!"
+  },
+  "youtubeReviewShortened": {
+    "message": "Noch eine Anzeige verkürzt!"
+  },
+  "youtubeReviewQuestion": {
+    "message": "Unterstütze Talon Defender mit einer kurzen Bewertung."
+  },
+  "youtubeReviewLater": {
+    "message": "Vielleicht später"
+  },
+  "youtubeReviewDismiss": {
+    "message": "Schließen und nicht mehr fragen"
   },
   "popupReviewPrompt": {
     "message": "Bitte bewerte Talon Defender"

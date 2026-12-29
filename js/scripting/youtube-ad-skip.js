@@ -10,72 +10,7 @@ if ( global.TalonYoutubeAdSkipController ) {
     return;
 }
 
-// BEGIN shared YouTube playback decisions
-function createTalonPlaybackDecisions() {
-    const adRate = 16;
-
-    function visible(node, styleOf) {
-        if (!node || node.isConnected === false) return false;
-        const rects = node.getClientRects?.();
-        if (rects && !Array.from(rects).some(rect => rect.width > 0 && rect.height > 0)) return false;
-        if (node.checkVisibility && !node.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) return false;
-        for (let parent = node; parent; parent = parent.parentElement) {
-            if (parent.hidden || parent.inert || parent.getAttribute?.('aria-hidden') === 'true') return false;
-            // checkVisibility includes ancestor opacity. On older engines or test DOMs, walk styles.
-            if (!node.checkVisibility) {
-                const style = styleOf(parent);
-                if (style && (style.display === 'none' || style.visibility === 'hidden' ||
-                    style.visibility === 'collapse' || style.opacity === '0')) return false;
-            }
-        }
-        return true;
-    }
-
-    function owner(candidates, isVisible) {
-        const shown = candidates.filter(video => !video.ended && isVisible(video));
-        const main = shown.filter(video => video.matches('.html5-main-video'));
-        const pool = main.length ? main : shown;
-        if (pool.length === 1) return pool[0];
-        const playing = pool.filter(video => !video.paused);
-        return playing.length === 1 ? playing[0] : null;
-    }
-
-    function preferences(video, saved) {
-        if (!saved) return {rate: video.playbackRate, muted: video.muted};
-        if (video.playbackRate !== adRate) saved.rate = video.playbackRate;
-        if (!video.muted) saved.muted = false;
-        return saved;
-    }
-
-    function restore(video, saved) {
-        // Restore only values Talon still owns. A changed rate or mute setting can belong to the viewer.
-        try { if (video.playbackRate === adRate) video.playbackRate = saved.rate; } catch {}
-        try { if (video.muted) video.muted = saved.muted; } catch {}
-    }
-
-    function ordinal(text) {
-        const match = text.match(/\b(\d{1,2})\s*(?:of|\/|sur|de|von)\s*(\d{1,2})\b/i);
-        if (!match || +match[1] < 1 || +match[1] > +match[2]) return null;
-        return {index: +match[1], total: +match[2]};
-    }
-
-    function boundary(previous, video) {
-        return previous.boundary || previous.video !== video || previous.src !== video.currentSrc ||
-            video.currentTime + 0.5 < previous.lastPosition;
-    }
-
-    function nextPodSignal(previous, position, video) {
-        if (!video || video.ended || video.readyState < 2 || !boundary(previous, video)) return false;
-        if ((position.knownBadge || position.sponsored) && position.index > (previous.index || 1) &&
-            (!previous.total || position.total === previous.total)) return true;
-        return previous.seconds != null && position.seconds != null && position.seconds > previous.seconds + 1;
-    }
-
-    return {adRate, visible, owner, preferences, restore, ordinal, boundary, nextPodSignal};
-}
-// END shared YouTube playback decisions
-
-const playback = createTalonPlaybackDecisions();
+const playback = global.TalonYoutubePlayback;
 const SUBSYSTEM_ID = 'youtubeAdSkip';
 const AD_PLAYBACK_RATE = playback.adRate;
 const CHECK_INTERVAL_MS = 500;
@@ -83,6 +18,7 @@ const HIDDEN_CHECK_INTERVAL_MS = 1500;
 const MUTATION_TICK_DELAY_MS = 750;
 const NOTICE_CHECK_INTERVAL_MS = 1500;
 const SKIP_CLICK_COOLDOWN_MS = 1000;
+const BREAK_GAP_MS = 2200;
 const GUARD_READY_TIMEOUT_MS = 250;
 const AD_SURFACE_STYLE_ID = 'talon-youtube-ad-skip-style';
 
@@ -94,49 +30,10 @@ const AD_STATE_SELECTOR = [
     '#movie_player.ad-showing',
 ].join(',');
 
-const AD_INDICATOR_SELECTOR = [
-    '.ytp-ad-badge',
-    '.ytp-ad-skip-button',
-    '.ytp-ad-skip-button-modern',
-    '.ytp-ad-skip-button-container',
-].join(',');
+const AD_INDICATOR_SELECTOR = '.ytp-ad-badge';
 
 const PLAYER_SELECTOR = '.html5-video-player,#movie_player';
 
-const SKIP_BUTTON_SELECTOR = [
-    '.ytp-ad-skip-button',
-    '.ytp-ad-skip-button-modern',
-    '.ytp-ad-skip-button-container button',
-    '.ytp-skip-ad-button',
-    '[class*="ytp-ad-skip"]',
-    '[class*="ytp-skip-ad"]',
-    '[class*="skip-ad"]',
-    'button.ytp-ad-skip-button',
-    'button.ytp-skip-ad-button',
-    'button[class*="ytp-ad-skip"]',
-    'button[class*="ytp-skip-ad"]',
-    'button[class*="skip-ad"]',
-    '[id^="skip-button"]',
-    '[id*="skip-button"] button',
-    'button[aria-label*="Skip ad"]',
-    'button[aria-label*="Skip Ad"]',
-    'button[aria-label*="Skip ads"]',
-    'button[aria-label*="Skip Ads"]',
-    'button[aria-label*="skip ad"]',
-    'button[aria-label*="skip ads"]',
-    'button[title*="Skip ad"]',
-    'button[title*="Skip Ad"]',
-    'button[title*="Skip ads"]',
-    'button[title*="Skip Ads"]',
-    'button[title*="skip ad"]',
-    'button[title*="skip ads"]',
-].join(',');
-
-const SKIP_BUTTON_FALLBACK_SELECTOR = 'button,[role="button"]';
-const SKIP_ACTIVATION_SELECTOR = 'button,[role="button"],a';
-const LEGACY_SKIP_CONTROL_SELECTOR = '.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button';
-const SKIP_BUTTON_FALLBACK_TEXT_RE =
-    /\bskip\s+(?:ad|ads)\b|\bskip\b.{0,24}\b(?:ad|ads)\b|\b(?:ad|ads)\b.{0,24}\bskip\b/i;
 
 const AD_SURFACE_CSS = [
     '.ytp-ad-overlay-container,',
@@ -158,11 +55,9 @@ const AD_SURFACE_CSS = [
 const INTERRUPTION_NOTICE_SELECTOR = [
     'tp-yt-paper-toast',
     'yt-notification-action-renderer',
-    'ytd-popup-container',
-    '.ytp-popup',
     '.ytp-toast',
     '[role="alert"]',
-    '[aria-live]',
+    '[role="status"]',
 ].join(',');
 
 const createController = env => {
@@ -187,9 +82,11 @@ const createController = env => {
     let tickScheduled = false;
     let lastNoticeCheckAt = 0;
     let noticeScanPending = false;
-    let lastSkipClickAt = 0;
-    let skipTransitionUntil = 0;
-    let skipSource;
+    const retryAt = new WeakMap();
+    const settling = new Map();
+    const streams = new Map();
+    let detachedWatch = new WeakMap();
+    let retiredWatch, watchContent;
     let skipActivationCount = 0;
 
     const markState = value => {
@@ -270,144 +167,73 @@ const createController = env => {
         }
     };
 
-    const skipControlLooksLikeAdSkip = element => {
-        try {
-            if ( element.matches?.(SKIP_BUTTON_SELECTOR) ) { return true; }
-        } catch {
-        }
-        const text = [
-            element.getAttribute?.('aria-label'),
-            element.getAttribute?.('title'),
-            element.textContent,
-        ].filter(Boolean).join(' ');
-        if ( SKIP_BUTTON_FALLBACK_TEXT_RE.test(text) ) { return true; }
-        // A short label is safe only inside the very player showing an ad.
-        // It must not turn unrelated Skip/navigation controls into ad signals.
-        const label = element.getAttribute?.('aria-label') ||
-            element.getAttribute?.('title') || element.textContent || '';
-        if ( /^skip$/i.test(String(label).trim()) === false ) { return false; }
-        try {
-            return element.closest?.(PLAYER_SELECTOR)?.matches?.(AD_STATE_SELECTOR) === true;
-        } catch {
-        }
-        return false;
-    };
+    // Some players leave their last badge onscreen after the class clears.
+    // It cannot authorize another click or continued acceleration by itself.
+    const pairedBadges = new Map();
+    const panelTimers = new WeakMap();
+    const { skipButtonCandidates, dispatchSkipActivationEvents, playerPodPosition, observeSkipReset, freshSkip, panelClickDeadline, nativeSkip } =
+        global.createTalonYoutubeSkipControls(win, queryAll, markSkipActivation, pairedBadges);
 
-    const skipButtonCandidates = () => {
-        const candidates = [];
-        const seen = new Set();
-        const addCandidate = element => {
-            if ( !element || seen.has(element) ) { return; }
-            seen.add(element);
-            candidates.push(element);
-        };
-        for ( const element of queryAll(SKIP_BUTTON_SELECTOR) ) {
-            try {
-                const control = element.closest?.(SKIP_ACTIVATION_SELECTOR);
-                if ( control ) {
-                    addCandidate(control);
-                    continue;
-                }
-                const children = Array.from(element.querySelectorAll?.(SKIP_ACTIVATION_SELECTOR) || []);
-                if ( children.length !== 0 ) {
-                    for ( const child of children ) { addCandidate(child); }
-                    continue;
-                }
-                // Keep role-less legacy controls, but never count a container,
-                // countdown, or label as a successful button activation.
-                if ( element.matches?.(LEGACY_SKIP_CONTROL_SELECTOR) ) {
-                    addCandidate(element);
-                }
-            } catch {
-            }
+    const clickSkipButtons = (now, retryLater) => {
+        const watch = doc.getElementById('movie_player');
+        const buttons = skipButtonCandidates();
+        // The watch player can appear after an autoplay preview in the DOM.
+        if (watch && buttons.length > 1) {
+            const primary = button => button.closest(PLAYER_SELECTOR) === watch;
+            buttons.sort((a, b) => Number(primary(b)) - Number(primary(a)));
         }
-        for ( const button of queryAll(SKIP_BUTTON_FALLBACK_SELECTOR) ) {
-            if ( skipControlLooksLikeAdSkip(button) ) {
-                addCandidate(button);
-            }
-        }
-        return candidates;
-    };
-
-    const dispatchSkipActivationEvents = button => {
-        // The page-world guard records only native Skip-control callbacks.
-        // Current players reject synthetic DOM clicks before running them.
-        try {
-            if ( typeof win.CustomEvent === 'function' ) {
-                const request = new win.CustomEvent('talon-youtube-native-skip', {
-                    bubbles: true, composed: true, cancelable: true,
-                });
-                if ( button.dispatchEvent(request) === false ) {
-                    markSkipActivation(button);
-                    return true;
-                }
-            }
-        } catch { }
-        const eventTypes = [
-            'pointerover',
-            'mouseover',
-            'pointerdown',
-            'mousedown',
-            'pointerup',
-            'mouseup',
-        ];
-        try {
-            button.focus?.({ preventScroll: true });
-        } catch {
-        }
-        for ( const type of eventTypes ) {
-            try {
-                const Ctor = type.startsWith('pointer') && typeof win.PointerEvent === 'function'
-                    ? win.PointerEvent
-                    : win.MouseEvent;
-                if ( typeof Ctor !== 'function' ) { continue; }
-                const buttons = type.endsWith('down') ? 1 : 0;
-                const event = new Ctor(type, {
-                    bubbles: true,
-                    button: 0,
-                    buttons,
-                    cancelable: true,
-                    composed: true,
-                    view: win,
-                });
-                button.dispatchEvent?.(event);
-            } catch {
-            }
-        }
-        let dispatched = false;
-        try {
-            button.click();
-            dispatched = true;
-        } catch {
-            try {
-                button.dispatchEvent(new win.MouseEvent('click', {
-                    bubbles: true, button: 0, cancelable: true, composed: true, view: win,
-                }));
-                dispatched = true;
-            } catch {
-            }
-        }
-        if ( dispatched ) { markSkipActivation(button); }
-        return dispatched;
-    };
-
-    const clickSkipButtons = () => {
-        const now = Date.now();
-        if ( now - lastSkipClickAt < SKIP_CLICK_COOLDOWN_MS ) { return false; }
-        for ( const button of skipButtonCandidates() ) {
+        for ( const button of buttons ) {
             if ( elementIsActionable(button) === false ) { continue; }
             // YouTube can start switching media inside its native click handler,
             // before its ad classes disappear. Hand it the user's media state.
             const player = button.closest?.(PLAYER_SELECTOR);
-            const video = player && ownedVideo(player);
-            const position = video && playerPodPosition(player);
-            const source = position?.index || position?.seconds != null
-                ? {player, video, src: video.currentSrc, lastPosition: video.currentTime, ...position} : null;
-            restoreVideos();
-            if ( dispatchSkipActivationEvents(button) ) {
-                lastSkipClickAt = now;
-                skipTransitionUntil = now + SKIP_CLICK_COOLDOWN_MS;
-                skipSource = source;
+            if (!player || retryLater.has(player) || now < (retryAt.get(player) ?? 0)) continue;
+            const video = ownedVideo(player);
+            const source = streams.get(player);
+            // Inline ads can share the movie stream. Only a native control
+            // can act there, never a generic label or a rate change.
+            if (player === watch && playback.ongoingContent(watchContent, video, watchId()) &&
+                !nativeSkip(button) && !button.closest('[id^="video-interstitial-"]')) continue;
+            // A newly presented button on an unnumbered second ad may be
+            // visible before its handler is ready. Retry it once on that
+            // same advancing stream, without authorizing acceleration.
+            const retry = source?.boundary && source.handoffClick;
+            const retryHandoff = retry && retry.button === button && retry.video === video &&
+                retry.src === video?.currentSrc && now <= retry.until && !video.paused &&
+                !video.ended && !video.seeking && !video.error && video.readyState >= 2 &&
+                video.currentTime > retry.position && !source.resetButton;
+            if (source?.boundary && !retryHandoff && !freshSkip(source, button, player, video)) continue;
+            if (video) restoreVideo(video);
+            const panel = button.closest('[id^="video-interstitial-"]');
+            if (panel && !panelTimers.has(panel)) panelTimers.set(panel, {});
+            const position = playerPodPosition(player);
+            let clickUntil = panel
+                ? panelClickDeadline(panelTimers.get(panel), panel, now)
+                // A native-only inline control may have no accelerated stream.
+                // Its displayed countdown still bounds any review credit.
+                : playback.clickDeadline(video, now, source ?? {}, position);
+            const retryDOM = retryHandoff || (source?.button === button && !source.boundary &&
+                !source.resetButton && !source.retriedDOM);
+            const click = !panel && playback.clickSnapshot(video, now, position);
+            const handoffClick = source?.boundary && !retryHandoff && click?.src &&
+                video.readyState >= 2 && nativeSkip(button)
+                ? {...click, button, until: now + 3000}
+                : undefined;
+            if ( dispatchSkipActivationEvents(button, retryDOM) ) {
+                if (panel ? !panel.isConnected :
+                    button.isConnected === false && player === watch && !watchAdShowing()) clickUntil = now + 500;
+                retryAt.set(player, now + SKIP_CLICK_COOLDOWN_MS);
+                settling.set(player, now + SKIP_CLICK_COOLDOWN_MS);
+                if (source) {
+                    if (source.button !== button || source.resetButton) source.retriedDOM = false;
+                    if (retryDOM) source.retriedDOM = true;
+                    source.button = button;
+                    source.handoffClick = handoffClick;
+                    source.resetButton = undefined;
+                    source.returnedUntil = undefined;
+                }
+                // The click can remove the ad synchronously, even on the first tick.
+                if (player && video) review?.handled(player, 'skip', clickUntil, position, click);
                 return true;
             }
         }
@@ -415,8 +241,21 @@ const createController = env => {
     };
 
     const isAdShowing = () => {
-        if ( queryOne(AD_STATE_SELECTOR) !== null ) { return true; }
-        if ( queryAll(AD_INDICATOR_SELECTOR).some(elementIsActionable) ) { return true; }
+        for (const [badge, previousOwner] of pairedBadges) {
+            const owner = badge.closest(PLAYER_SELECTOR);
+            // The same badge can linger across a watch URL change.
+            if (!owner || !elementIsActionable(badge) || previousOwner !== owner) {
+                pairedBadges.delete(badge);
+            } else if (!owner.matches(AD_STATE_SELECTOR)) {
+                const last = streams.get(owner);
+                if (last && playback.nextPodSignal(last, playerPodPosition(owner), ownedVideo(owner))) {
+                    pairedBadges.delete(badge);
+                }
+            }
+        }
+        if ( queryAll(AD_STATE_SELECTOR).some(elementIsActionable) ) { return true; }
+        if ( queryAll(AD_INDICATOR_SELECTOR).some(marker =>
+            !pairedBadges.has(marker) && marker.closest(PLAYER_SELECTOR) && elementIsActionable(marker)) ) { return true; }
         return skipButtonCandidates().some(elementIsActionable);
     };
 
@@ -432,9 +271,13 @@ const createController = env => {
             }
     };
 
+    const isInterruptionNotice = element =>
+        element?.tagName !== 'YTD-POPUP-CONTAINER' &&
+        INTERRUPTION_NOTICE_RE.test(String(element?.textContent || '')) &&
+        !element.querySelector?.(INTERRUPTION_NOTICE_SELECTOR + ',[role="menu"],[role="dialog"]');
+
     const hideInterruptionNotice = element => {
-        const text = String(element?.textContent || '');
-        if ( INTERRUPTION_NOTICE_RE.test(text) === false ) { return false; }
+        if ( !isInterruptionNotice(element) ) { return false; }
         if ( hiddenNotices.has(element) === false ) {
             if ( hiddenNotices.size >= 256 ) { return false; }
             hiddenNotices.set(element, {
@@ -548,9 +391,41 @@ const createController = env => {
         }
     };
 
+    // A successful rate write on a buffering ad saves no time. Keep the
+    // comparison on the original media and verify progress before restoring.
+    const observeProgress = (video, saved) => {
+        const boost = saved?.boost;
+        if (!boost || !review || video.seeking || video.error || video.readyState < 2 ||
+            video.currentSrc !== boost.src || video.playbackRate !== AD_PLAYBACK_RATE ||
+            boost.route !== review.watchPageKey?.() ||
+            video.closest(PLAYER_SELECTOR) !== boost.player) return;
+        const ordinary = boost.position + (Date.now() - boost.time) * boost.rate / 1000;
+        if (!(video.currentTime > ordinary + 0.15)) return;
+        saved.measured = true;
+        saved.boost = undefined;
+        review.handled(boost.player, 'shortened', undefined, boost);
+    };
+
+    // The same video element can start a new source before a class change
+    // or the next poll. Release the ad's playback settings before it plays.
+    const onMediaLoad = event => {
+        const video = event.currentTarget;
+        const saved = videoStates.get(video);
+        if (saved && (event.type === 'emptied' || (saved.src && saved.src !== video.currentSrc))) {
+            restoreVideo(video);
+        }
+    };
+
     const handleAdVideo = video => {
         if ( !video ) { return; }
-        videoStates.set(video, playback.preferences(video, videoStates.get(video)));
+        const saved = playback.preferences(video, videoStates.get(video));
+        if (!videoStates.has(video)) {
+            video.addEventListener?.('emptied', onMediaLoad);
+            video.addEventListener?.('loadstart', onMediaLoad);
+            videoStates.set(video, saved);
+        }
+        saved.src = video.currentSrc;
+        observeProgress(video, saved);
         try {
             video.muted = true;
         } catch {
@@ -561,11 +436,33 @@ const createController = env => {
             }
         } catch {
         }
+        if (review && !saved.measured && !video.paused && !video.seeking && video.readyState >= 2 &&
+            video.playbackRate === AD_PLAYBACK_RATE && saved.rate > 0 && saved.rate < AD_PLAYBACK_RATE &&
+            (!saved.boost || saved.boost.src !== video.currentSrc)) {
+            const player = video.closest(PLAYER_SELECTOR);
+            const stream = streams.get(player);
+            saved.boost = {player, src:video.currentSrc, time:Date.now(), position:video.currentTime,
+                rate:saved.rate, index:stream?.index, total:stream?.total, route:review.watchPageKey?.()};
+            // At 16x a short ad can finish before the normal half-second
+            // tick. Take one early sample while the ad still owns the media.
+            if (saved.sample !== undefined) win.clearTimeout(saved.sample);
+            if (video.currentSrc && player === doc.getElementById('movie_player') &&
+                doc.visibilityState === 'visible') {
+                saved.sample = win.setTimeout(() => {
+                    saved.sample = undefined;
+                    if (active && videoStates.get(video) === saved) observeProgress(video, saved);
+                }, 130);
+            }
+        }
     };
 
     const restoreVideo = video => {
         const saved = videoStates.get(video);
         if ( !saved ) { return; }
+        video.removeEventListener?.('emptied', onMediaLoad);
+        video.removeEventListener?.('loadstart', onMediaLoad);
+        if (saved.sample !== undefined) win.clearTimeout(saved.sample);
+        if (active) observeProgress(video, saved);
         playback.restore(video, saved);
         videoStates.delete(video);
     };
@@ -574,28 +471,149 @@ const createController = env => {
         Array.from(player.querySelectorAll('video')).filter(video => video.closest(PLAYER_SELECTOR) === player),
         elementIsActionable
     );
-    const playerPodPosition = player => {
-        const scoped = selector => Array.from(player.querySelectorAll(selector)).filter(node =>
-            node.closest(PLAYER_SELECTOR) === player && elementIsActionable(node)
-        );
-        const labels = scoped('.ytp-ad-badge,.ytp-ad-text,.ytp-ad-pod-position,.ytp-ad-simple-ad-badge');
-        const position = labels.map(label => playback.ordinal(label.getAttribute('aria-label') || label.textContent || ''))
-            .find(Boolean);
-        const clock = scoped('.ytp-ad-duration-remaining,.ytp-ad-duration-remaining-text')[0];
-        const time = clock?.textContent?.trim().match(/^(\d{1,2}):(\d{2})$/);
-        return {...position, knownBadge: !!position, seconds: time ? +time[1] * 60 + +time[2] : null};
+
+    // Timestamp and playlist edits do not change the selected video.
+    const watchId = () => {
+        if (win.location?.pathname !== '/watch' || !win.location.search) return;
+        const ids = new URLSearchParams(win.location.search).getAll('v');
+        if (ids.length === 1 && /^[\w-]+$/.test(ids[0])) return ids[0];
+    };
+    // Preserve the last ad across a short marker gap within a video.
+    const rememberGaps = (players, id, badges) => {
+        const now = Date.now();
+        const watch = doc.getElementById('movie_player');
+        for (const [player, stream] of streams) {
+            // YouTube can park the previous player in the page and move
+            // its video to a new watch player without disconnecting either.
+            const moved = stream.watch && watch && player !== watch &&
+                (stream.video.closest(PLAYER_SELECTOR) === watch || !elementIsActionable(player));
+            const changed = id && stream.watchId && id !== stream.watchId;
+            const carried = changed && stream.gapUntil === undefined && players.has(player) &&
+                ((stream.marked && player.matches(AD_STATE_SELECTOR)) ||
+                 (stream.badge && stream.badge === badges.get(player)));
+            if (moved || player.isConnected === false || now >= stream.gapUntil || (changed && !carried)) {
+                // The watch container can be replaced around the same video
+                // while its old ad UI is still present. Only carry media
+                // observations, never a button, click or authorization.
+                if (stream.watch && stream.src && (moved || player.isConnected === false)) {
+                    const {video, src, lastPosition, boundary, index, total, seconds, watchId} = stream;
+                    const until = stream.gapUntil ?? now + BREAK_GAP_MS;
+                    const media = {src, lastPosition, index, total, seconds, watchId, watch:true};
+                    detachedWatch.set(video, {until, stream:{...media, video, boundary}});
+                    // Both DOM nodes may be replaced at once. Keep only the
+                    // previous ad measurements for this selected video.
+                    retiredWatch = {until, media};
+                }
+                settling.delete(player);
+                streams.delete(player);
+            } else if (carried) {
+                // The URL can switch before the player retires its old ad UI.
+                // Wait for a new ad signal, even if the media changes later.
+                stream.boundary = true;
+                stream.handoffClick = undefined;
+                stream.carried = true;
+                stream.gapSrc = undefined;
+                stream.watchId = id;
+                settling.delete(player);
+            } else if (players?.has(player)) {
+                if (stream.gapUntil !== undefined) stream.returnedUntil = stream.gapUntil;
+                stream.gapUntil = undefined;
+            } else {
+                observeSkipReset(stream, player);
+                stream.handoffClick = undefined;
+                if (stream.carried && stream.gapUntil === undefined) {
+                    stream.gapSrc = ownedVideo(player)?.currentSrc;
+                }
+                stream.gapUntil ??= now + BREAK_GAP_MS;
+            }
+        }
     };
 
     const adPlayerVideos = () => {
-        const players = new Set(queryAll(AD_STATE_SELECTOR));
-        for ( const marker of [...queryAll(AD_INDICATOR_SELECTOR), ...skipButtonCandidates()] ) {
+        const players = new Set(queryAll(AD_STATE_SELECTOR).filter(elementIsActionable));
+        const id = watchId();
+        const badges = new Map();
+        for ( const marker of queryAll(AD_INDICATOR_SELECTOR) ) {
             const owner = marker.closest?.(PLAYER_SELECTOR);
-            if ( owner && elementIsActionable(marker) ) { players.add(owner); }
+            if (!owner || !elementIsActionable(marker)) continue;
+            badges.set(owner, marker);
+            if (owner.matches(AD_STATE_SELECTOR)) pairedBadges.set(marker, owner);
+            if (!pairedBadges.has(marker)) players.add(owner);
         }
+        rememberGaps(players, id, badges);
         const videos = new Set();
         for ( const player of players ) {
             const active = ownedVideo(player);
-            if ( active ) { videos.add(active); }
+            if (!active) continue;
+            const position = playerPodPosition(player);
+            if (player === doc.getElementById('movie_player') && !streams.has(player)) {
+                watchContent = playback.guardOpening(watchContent, active, id, position);
+            }
+            if (player === doc.getElementById('movie_player') &&
+                playback.ongoingContent(watchContent, active, id)) {
+                if (streams.has(player) || !playback.lateFirstAd(watchContent, active,
+                    player.matches(AD_STATE_SELECTOR), position)) continue;
+                watchContent = watchContent.prior;
+            }
+            if (!streams.has(player) && player === doc.getElementById('movie_player')) {
+                let prior = detachedWatch.get(active);
+                if (!prior && retiredWatch && id && retiredWatch.media.watchId === id) {
+                    // Require a fresh countdown, ordinal or native control.
+                    prior = {until:retiredWatch.until, stream:{...retiredWatch.media, video:active, boundary:true}};
+                }
+                retiredWatch = undefined;
+                if (prior) {
+                    detachedWatch.delete(active);
+                    if (Date.now() < prior.until) {
+                        // Keep the replacement's marker identity even if we
+                        // reject this video as content below. A watch URL
+                        // change on the next tick must not erase that boundary.
+                        prior.stream.marked = player.matches(AD_STATE_SELECTOR);
+                        prior.stream.badge = badges.get(player);
+                        streams.set(player, prior.stream);
+                    }
+                }
+            }
+            const previous = streams.get(player);
+            observeSkipReset(previous, player);
+            if (previous && !previous.src && previous.video === active && !previous.button) {
+                previous.src = active.currentSrc;
+            }
+            if (previous && playback.boundary(previous, active)) {
+                // A lingering class is not evidence that the replacement
+                // stream is another ad. Keep looking for a fresh Skip button.
+                // Following a watch change, distinguish a fresh pre-roll
+                // from the old marker blinking over the selected video.
+                const newPreroll = previous.carried && previous.gapSrc &&
+                    Date.now() < previous.returnedUntil && player.matches(AD_STATE_SELECTOR) &&
+                    badges.has(player) && badges.get(player) !== previous.badge &&
+                    position.knownBadge && position.seconds > 0 && active.readyState >= 2 &&
+                    active.currentSrc && active.currentSrc !== previous.gapSrc;
+                if (!newPreroll && !playback.nextPodSignal(previous, position, active)) {
+                    previous.boundary = true;
+                    continue;
+                }
+                if (previous.button) settling.delete(player);
+                streams.delete(player);
+            } else if (previous && (previous.button ? !elementIsActionable(previous.button) :
+                previous.returnedUntil !== undefined)) {
+                // Both a native skip and an accelerated ad can return to the
+                // same clip. A returning marker alone cannot reclassify an
+                // advancing stream. Preserve recovery for a stationary player.
+                if (previous.returnedUntil === undefined || Date.now() < previous.returnedUntil ||
+                    active.currentTime > previous.lastPosition) continue;
+                streams.delete(player);
+            }
+            const stream = streams.get(player) || {video:active, src:active.currentSrc};
+            stream.watch = player === doc.getElementById('movie_player');
+            stream.watchId ??= id;
+            stream.marked = player.matches(AD_STATE_SELECTOR);
+            stream.badge = badges.get(player);
+            stream.lastPosition = active.currentTime;
+            if (position.index) Object.assign(stream, position);
+            if (position.seconds != null) stream.seconds = position.seconds;
+            streams.set(player, stream);
+            videos.add(active);
         }
         return videos;
     };
@@ -606,9 +624,26 @@ const createController = env => {
         }
     };
 
-    const setAdFeedbackActive = active => {
+    // The invitation belongs only to the watch player. A sidebar preview can
+    // keep its own ad marker long after the main video has resumed.
+    const watchAdShowing = () => {
+        const player = doc.getElementById('movie_player');
+        if (!player) return false;
+        if (player.matches(AD_STATE_SELECTOR)) return true;
+        const markers = player.querySelectorAll(
+            '.ytp-ad-badge,[id^="video-interstitial-"] [id^="ad-badge:"],' +
+            '[id^="video-interstitial-"] [id^="timed-pie-countdown:"]'
+        );
+        return Array.from(markers).some(marker =>
+            !pairedBadges.has(marker) && marker.closest(PLAYER_SELECTOR) === player && elementIsActionable(marker));
+    };
+    const review = win.createTalonYoutubeReview?.({
+        isAdShowing: watchAdShowing, ownedVideo, elementIsActionable,
+    });
+
+    const setAdFeedbackActive = (active, player) => {
         try {
-            win.TalonYoutubeAdFeedbackController?.setActive?.(active, { mode: 'protected' });
+            win.TalonYoutubeAdFeedbackController?.setActive?.(active, { mode: 'protected', player });
         } catch {
         }
     };
@@ -616,7 +651,7 @@ const createController = env => {
     const tick = () => {
         if ( active === false ) { return false; }
         for ( const element of hiddenNotices.keys() ) {
-            if ( element.isConnected === false ) {
+            if ( element.isConnected === false || !isInterruptionNotice(element) ) {
                 restoreNotice(element, hiddenNotices.get(element));
                 hiddenNotices.delete(element);
             }
@@ -633,46 +668,61 @@ const createController = env => {
             suppressedNotice = suppressInterruptionNotices();
         }
         let adShowing = isAdShowing();
-        const transitionTimedOut = skipTransitionUntil !== 0 && now >= skipTransitionUntil;
-        if ( transitionTimedOut ) { skipTransitionUntil = 0; }
-        // Give a still-running ad one ordinary handling tick before retrying a
-        // no-op control; otherwise repeated no-op clicks could suspend speedup.
-        const skipClicked = adShowing && !transitionTimedOut ? clickSkipButtons() : false;
+        let adVideos = adShowing ? adPlayerVideos() : null;
+        const watch = doc.getElementById('movie_player');
+        if (watch && !streams.has(watch) && !watchAdShowing()) {
+            const id = watchId();
+            if (id) watchContent = playback.observeContent(watchContent, ownedVideo(watch), id);
+        }
+        const retryLater = new Set();
+        for (const [player, until] of settling) {
+            if (now < until && player.isConnected !== false) continue;
+            settling.delete(player);
+            // Give a no-op one tick of acceleration before the next retry.
+            if (adVideos?.has(ownedVideo(player))) retryLater.add(player);
+        }
+        if (adShowing && review && watchAdShowing()) {
+            const stream = streams.get(watch);
+            const returning = stream?.returnedUntil !== undefined && !stream.boundary && !stream.button;
+            review.ad(retryLater.has(watch), returning ? watch : undefined);
+        }
+        const skipClicked = adShowing && clickSkipButtons(now, retryLater);
         // A native Skip click can synchronously return to the video. Do not
         // speed up that content or leave feedback visible until the next tick.
-        if ( skipClicked ) { adShowing = isAdShowing(); }
-        if (adShowing && skipSource && now < skipTransitionUntil &&
-            playback.nextPodSignal(skipSource, playerPodPosition(skipSource.player), ownedVideo(skipSource.player))) {
-            skipTransitionUntil = 0;
-        }
-        if (!adShowing || !skipTransitionUntil) skipSource = null;
-        if ( adShowing && now < skipTransitionUntil ) {
-            // Do not reapply 16x/mute/play while native Skip is settling. If the
-            // click did nothing, ordinary bounded ad handling resumes afterward.
-            // Feedback describes the whole ad-handling session, including the
-            // native handoff. Hiding here recreates it on every retry/next ad.
-            setAdFeedbackActive(true);
-            lastAdState = true;
-            return true;
+        if ( skipClicked ) {
+            adShowing = isAdShowing();
+            if (adShowing) adVideos = adPlayerVideos();
         }
         if ( adShowing ) {
-            const adVideos = adPlayerVideos();
+            // A native click protects only its own player during handoff.
+            // An unrelated preview must not suspend the watch player's work.
+            const watchShowing = watchAdShowing();
+            if (!watchShowing) settling.delete(watch);
             for ( const video of videoStates.keys() ) {
                 if ( !adVideos.has(video) ) { restoreVideo(video); }
             }
+            let target = settling.has(watch) ? watch : undefined;
             for ( const video of adVideos ) {
-                handleAdVideo(video);
+                const player = video.closest(PLAYER_SELECTOR);
+                if (!settling.has(player)) handleAdVideo(video);
+                if (settling.has(player) || Number(video.playbackRate) >= AD_PLAYBACK_RATE) {
+                    if (!target || player === watch) target = player;
+                }
             }
-            setAdFeedbackActive(Array.from(adVideos).some(video => Number(video.playbackRate) >= AD_PLAYBACK_RATE));
+            target ??= settling.keys().next().value;
+            setAdFeedbackActive(!!target, target);
+            if (review && !watchShowing) review.content();
             lastAdState = true;
             return true;
         }
+        if (streams.size) rememberGaps();
         if ( lastAdState ) {
             restoreVideos();
             lastAdState = false;
         }
         setAdFeedbackActive(false);
-        skipTransitionUntil = 0;
+        review?.content();
+        settling.clear();
         return suppressedNotice || skipClicked;
     };
 
@@ -717,6 +767,15 @@ const createController = env => {
         return true;
     };
 
+    // A short program can start and receive a marker between two polls.
+    // Record the unmarked source even when its first frame is at time zero.
+    const onPlaying = ({target} = {}) => {
+        if (!active || !(target?.currentTime <= 4)) return;
+        const player = doc.getElementById('movie_player');
+        if (!player || streams.has(player) || target !== ownedVideo(player) || watchAdShowing()) return;
+        watchContent = playback.observeContent(watchContent, target, watchId(), true);
+    };
+
     const refreshTimer = () => {
         if ( active === false ) { return; }
         if ( intervalId !== undefined ) {
@@ -745,8 +804,14 @@ const createController = env => {
         }
         active = true;
         if ( ownedListeners.length === 0 ) {
+            doc.addEventListener?.('playing', onPlaying, true);
             listen(doc, 'visibilitychange', onVisibilityChange);
             listen(doc, 'yt-navigate-finish', onNavigateFinish);
+            if (review) {
+                listen(doc, 'yt-navigate-start', review.navigation);
+                listen(doc, 'fullscreenchange', review.cancel);
+                listen(doc, 'enterpictureinpicture', review.cancel);
+            }
             listen(win, 'pagehide', stop);
         }
         markState('running');
@@ -759,11 +824,13 @@ const createController = env => {
 
     const stop = () => {
         active = false;
+        review?.cancel();
         generation += 1;
         if ( queuedFrame !== undefined ) { win.cancelAnimationFrame?.(queuedFrame); }
         if ( queuedTimer !== undefined ) { win.clearTimeout?.(queuedTimer); }
         queuedFrame = queuedTimer = undefined;
         tickScheduled = false;
+        doc.removeEventListener?.('playing', onPlaying, true);
         for ( const { target, type, handler } of ownedListeners.splice(0) ) {
             target?.removeEventListener?.(type, handler);
         }
@@ -789,13 +856,21 @@ const createController = env => {
         } catch {
         }
         lastAdState = false;
-        skipTransitionUntil = 0;
-        skipSource = null;
+        settling.clear();
+        streams.clear();
+        watchContent = undefined;
+        detachedWatch = new WeakMap();
+        retiredWatch = undefined;
+        pairedBadges.clear();
         markState('stopped');
     };
 
-    const onVisibilityChange = () => refreshTimer();
+    const onVisibilityChange = () => {
+        if (doc.visibilityState !== 'visible') review?.cancel();
+        refreshTimer();
+    };
     const onNavigateFinish = () => {
+        review?.navigation();
         noticeScanPending = true;
         scheduleTick();
     };

@@ -324,6 +324,7 @@
       ],
       "js": [
         "js/scripting/youtube-ad-feedback.js",
+        "js/scripting/youtube-review.js",
         "js/scripting/youtube-entitlement-observer.js"
       ],
       "run_at": "document_start"
@@ -346,7 +347,7 @@
   "storage": {
     "managed_schema": "managed_storage.json"
   },
-  "version": "0.1.29",
+  "version": "0.1.30",
   "web_accessible_resources": [
     {
       "resources": [ "icons/icon128.png" ],
